@@ -41,6 +41,7 @@ const giorno = iso => iso ? new Intl.DateTimeFormat('it-IT', { weekday: 'short',
 const ora = x => x.length > 10 ? new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(x)) : '';
 const dataDi = x => x.length > 10 ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date(x)) : x;
 const puo = p => S.utente.permessi.includes(p);
+const nuovoNid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);   // un doppio invio non crea doppioni
 
 let tAvviso;
 function avvisa(testo, errore, azione) {
@@ -53,47 +54,72 @@ function avvisa(testo, errore, azione) {
 }
 
 async function chiama(azione, dati, extra) {
-  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ azione, token, dati, ...extra }) });
-  if (!r.ok) throw new Error('server ' + r.status);
-  const j = await r.json();
-  if (j.errore === 'accesso') { esciLocale(); throw new Error('accesso'); }
-  return j;
+  const lento = dati && (dati.audio || (dati.file && dati.file.length));
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), lento ? 120000 : 60000);
+  try {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ azione, token, dati, ...extra }), signal: stop.signal });
+    if (!r.ok) throw new Error('server ' + r.status);
+    const j = await r.json();
+    if (j.errore === 'accesso') { esciLocale(); throw new Error('accesso'); }
+    return j;
+  } finally { clearTimeout(t); }
 }
 function ricevi(j) { S = j; memoria.scrivi('stato', S); offline = false; disegna(); }
 
 // esegue un'azione sul server; restituisce true se è andata
 let occupato = false;
 async function fai(azione, dati, messaggio, annulla) {
-  if (occupato) return false;
+  if (occupato) { avvisa('Un attimo, sto salvando…'); return false; }
   occupato = true; document.body.style.cursor = 'progress';
+  let j;
   try {
-    const j = await chiama(azione, dati);
-    if (!j.ok) { avvisa(j.errore || 'Non riuscito', true); return false; }
-    ricevi(j);
-    if (messaggio) avvisa(messaggio, false, annulla);
-    return true;
+    j = await chiama(azione, dati);
   } catch (e) {
-    if (e.message !== 'accesso') avvisa(navigator.onLine ? 'Il server non risponde: riprova fra poco.' : 'Sei senza segnale: riprova quando torna.', true);
+    if (e.message !== 'accesso') avvisa(navigator.onLine ? 'Il server non ha risposto: aggiorna e controlla prima di riprovare.' : 'Sei senza segnale: riprova quando torna.', true);
     return false;
   } finally { occupato = false; document.body.style.cursor = ''; }
+  if (!j.ok) {
+    if (j.doppione && confirm(j.errore + '\nLo registro lo stesso?')) return fai(azione, { ...dati, forza: true }, messaggio, annulla);
+    avvisa(j.errore || 'Non riuscito', true); return false;
+  }
+  ricevi(j);
+  if (messaggio) avvisa(messaggio, false, annulla);
+  return true;
 }
 async function aggiorna() {
   if (!token) return;
   try { const j = await chiama('dati'); if (j.ok) ricevi(j); }
   catch (e) { if (e.message !== 'accesso') { offline = true; disegna(); } }
 }
-async function spedisciCoda() {
-  const lista = await coda.tutte();
-  inCoda = lista.length;
-  for (const x of lista) {
-    try {
-      const j = await chiama(x.azione, x.dati);
-      if (!j.ok) { avvisa('Assistenza di ' + x.dati.assistenza.cliente + ' non salvata: ' + j.errore, true); break; }
-      await coda.togli(x.k); inCoda--; ricevi(j);
+// spedisce le assistenze salvate sul telefono; quella rifiutata resta in elenco e non blocca le altre
+let spedendo = false, ancora = false, bloccate = 0;
+async function contaCoda() { const l = await coda.tutte(); inCoda = l.length; bloccate = l.filter(x => x.errore).length; return l; }
+async function spedisciCoda(riprova) {
+  if (!token) return;
+  if (spedendo) { ancora = true; return; }   // ripasso quando ho finito
+  spedendo = true; ancora = false;
+  try {
+    for (const x of await contaCoda()) {
+      if (x.errore && !riprova) continue;
+      let j;
+      try { j = await chiama(x.azione, x.dati); } catch (e) { break; }
+      if (!j.ok) { await coda.metti({ ...x, errore: j.errore || 'rifiutata' }); avvisa('Assistenza di ' + x.dati.assistenza.cliente + ' non salvata: ' + j.errore, true); continue; }
+      await coda.togli(x.k); ricevi(j);
       avvisa('Assistenza di ' + x.dati.assistenza.cliente + ' salvata');
-    } catch (e) { break; }
+    }
+  } finally {
+    spedendo = false;
+    await contaCoda();
+    if (S && token) disegna();
+    if (ancora) spedisciCoda();
   }
-  if (S && token) disegna();
+}
+async function mostraCoda() {
+  const l = await contaCoda();
+  apri('In attesa di invio', l.map(x => `<div class="riga"><div class="corpo"><b>${esc(x.dati.assistenza.cliente)}</b><small>${esc(x.dati.assistenza.descrizione)}${x.errore ? ' · ' + esc(x.errore) : ''}</small></div><div class="azioni"><button data-butta="${esc(x.k)}">Elimina</button></div></div>`).join('') + '<div class="fine"><button class="primo" id="riprovacoda">Riprova a spedire</button></div>', f => {
+    f.querySelector('#riprovacoda').onclick = () => { chiudi(); spedisciCoda(true); };
+    f.querySelectorAll('[data-butta]').forEach(b => b.onclick = async () => { if (!confirm('La elimino dal telefono? Non sarà salvata.')) return; await coda.togli(b.dataset.butta); await contaCoda(); chiudi(); disegna(); });
+  });
 }
 
 // ---------- accesso ----------
@@ -122,6 +148,7 @@ function paginaAccesso(email) {
 }
 
 // ---------- cose da fare ----------
+const ordineAperto = o => o.stato !== 'arrivato' && o.stato !== 'annullato';
 function daFare() {
   const oggi = isoOggi(), io = S.utente.nome, fino = tutto ? piu(oggi, 14) : oggi, out = [];
   const mio = chi => tutto || !chi || chi === io;
@@ -132,21 +159,32 @@ function daFare() {
     metti(a.entro, 'assistenza', a, `${a.cliente} · ${t}`, a.descrizione, b);
   }
   for (const p of S.pratiche) if (p.fase !== 'chiuso') metti(p.entro, 'pratica', p, `${p.cliente} · ${p.prossima || 'MANCA la prossima azione'}`, [p.titolo, NOMI_FASE[p.fase] || p.fase, tutto ? p.chi : ''].filter(Boolean).join(' · '), ['Fatto', 'pratica-fatto']);
-  for (const o of S.ordini) if (o.stato !== 'arrivato') metti(o.entro, 'ordine', o, `${o.cliente} · ${o.stato === 'da ordinare' ? 'Ordina da' : 'In arrivo da'} ${o.fornitore}`, o.descrizione, o.stato === 'da ordinare' ? ['Ordinato', 'ord-ordinato'] : ['Arrivato', 'ord-arrivato']);
+  for (const o of S.ordini) if (ordineAperto(o)) metti(o.entro, 'ordine', o, `${o.cliente} · ${o.stato === 'da ordinare' ? 'Ordina da' : 'In arrivo da'} ${o.fornitore}`, o.descrizione, o.stato === 'da ordinare' ? ['Ordinato', 'ord-ordinato'] : ['Arrivato', 'ord-arrivato']);
   for (const q of S.preventivi) if (q.stato === 'da inviare' || q.stato === 'inviato') metti(q.entro, 'preventivo', q, `${q.cliente} · ${q.stato === 'inviato' ? 'Richiama per il preventivo' : 'Preventivo da inviare'}`, q.titolo, ['Apri', 'preventivo']);
   return out.sort((a, b) => a.quando.localeCompare(b.quando));
 }
 const eventiDi = (da, a) => S.agenda.filter(e => { const d = dataDi(e.inizio); return d >= da && d <= a; });
 const eConsegna = e => /consegn|posa|montagg/i.test(e.titolo);
-function merceDi(e) {                 // merce in magazzino di cui il titolo dell'evento cita il cliente
-  const t = ' ' + norm(e.titolo).replace(/[^a-z0-9]+/g, ' ') + ' ';
-  return S.magazzino.filter(r => norm(r.Stato) !== 'consegnato' && norm(r.Cliente).split(/[^a-z0-9]+/).filter(p => p.length > 2).some(p => t.includes(' ' + p + ' ')));
+const NOMI = new Set('adele alessandro alessia alberto anna andrea angelo antonio arianna carla carlo claudia claudio daniela davide elena eliana enrico francesca franca franco gabriella giada gianna giorgio giovanna giovanni giulia giuseppe giustina ignazia irma laura luca luciano luigi luisa marco maria marianna mario marta martino matteo mattia maurizio michele nicolo orazio paola paolo piero pietro rachele roberta roberto sara sergio silvia simona simone stefano sylwia valentina'.split(' '));
+const PARTICELLE = new Set(['de', 'di', 'del', 'della', 'la', 'lo', 'da']);
+const parole = v => norm(v).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+function chiaviCliente(nome) {
+  const p = parole(nome), k = new Set([p.join('')]);
+  if (p.length > 1 && !p.some(x => PARTICELLE.has(x))) p.filter(x => x.length >= 4 && !NOMI.has(x)).forEach(x => k.add(x));
+  return k;
 }
+function citato(cliente, testo) {
+  const k = chiaviCliente(cliente), t = parole(testo);
+  for (let i = 0; i < t.length; i++) for (let n = 1; n <= 3; n++) if (k.has(t.slice(i, i + n).join(''))) return true;
+  return false;
+}
+const merceAperta = () => S.magazzino.filter(r => norm(r.Stato) !== 'consegnato' && r.Cliente);
+const merceDi = e => merceAperta().filter(r => citato(r.Cliente, e.titolo));
 
 function rigaFare(x) {
   const oggi = isoOggi(), tardi = x.quando < oggi;
   return `<div class="riga ${tardi ? 'tardi' : ''}"><div class="corpo" data-a="apri-${x.tipo}" data-id="${esc(x.id)}">${tardi ? `<span class="tag rosso">${esc(giorno(x.quando))}</span>` : x.quando > oggi ? `<span class="tag">${esc(giorno(x.quando))}</span>` : ''}<b>${esc(x.testo)}</b><small>${esc(x.sotto)}</small></div>
-  <div class="azioni">${x.bottone ? `<button class="primo" data-a="${x.bottone[1]}" data-id="${esc(x.id)}">${x.bottone[0]}</button>` : ''}<button class="piatto" data-a="rimanda" data-tipo="${x.tipo}" data-id="${esc(x.id)}">Rimanda</button></div></div>`;
+  ${puo('modifica') ? `<div class="azioni">${x.bottone ? `<button class="primo" data-a="${x.bottone[1]}" data-id="${esc(x.id)}">${x.bottone[0]}</button>` : ''}<button class="piatto" data-a="rimanda" data-tipo="${x.tipo}" data-id="${esc(x.id)}">Rimanda</button></div>` : ''}</div>`;
 }
 function rigaEvento(e) {
   const oggi = isoOggi(), d = dataDi(e.inizio), merce = d <= oggi && eConsegna(e) ? merceDi(e) : [];
@@ -171,22 +209,15 @@ const VISTE = {
       ...S.pratiche.filter(p => p.fase === 'saldo').map(p => ({ tipo: 'pratica', id: p.id, testo: `${p.cliente} · saldo aperto`, sotto: p.titolo })),
     ].map(x => `<div class="riga"><div class="corpo" data-a="apri-${x.tipo}" data-id="${esc(x.id)}"><b>${esc(x.testo)}</b><small>${esc(x.sotto)}</small></div></div>`);
     const fasi = FASI.slice(0, -1).map(f => ({ f, n: S.pratiche.filter(p => p.fase === f).length })).filter(x => x.n);
-    return `<div class="testa"><h1>Ciao ${esc(S.utente.nome)} · ${esc(giorno(oggi))}</h1><button class="solo-grande legno" data-a="nuovo">+ Nuovo</button></div>
-    <div class="rapide solo-piccolo"><button data-a="nuova-assistenza">📷 Assistenza</button><button data-a="nuovo-appuntamento">📅 Appuntamento</button><button data-a="arrivo">📦 Arrivo merce</button><button data-a="intermittente">👷 Intermittente</button></div>
-    <div class="conta">${conta(nCons, 'consegne 7 gg', 'agenda')}${conta(nAss, 'assistenze', 'assistenze')}${conta(nArr, 'in arrivo', 'magazzino')}${conta(nPrev, 'preventivi', 'preventivi')}</div>
+    return `<div class="testa"><h1>Ciao ${esc(S.utente.nome)} · ${esc(giorno(oggi))}</h1>${puo('modifica') ? '<button class="solo-grande legno" data-a="nuovo">+ Nuovo</button>' : ''}</div>
+    ${puo('modifica') ? `<form class="parla" id="parla"><input id="frase" autocomplete="off" enterkeyhint="send" placeholder="Scrivi o detta cosa fare…" value="${esc(bozza)}"><button type="button" id="mic" aria-label="Detta a voce">🎤</button><button class="primo" aria-label="Invia">➤</button></form>
+    <div class="rapide solo-piccolo"><button data-a="nuova-assistenza">📷 Assistenza</button><button data-a="nuovo-appuntamento">📅 Appuntamento</button><button data-a="arrivo">📦 Arrivo merce</button>${puo('intermittenti') ? '<button data-a="intermittente">👷 Intermittente</button>' : '<button data-a="nuova-pratica">📁 Pratica</button>'}</div>` : ''}
+    <div class="conta">${conta(nCons, 'consegne 7 gg', 'agenda')}${conta(nAss, 'assistenze', 'assistenze')}${conta(nArr, 'in arrivo', 'magazzino')}${puo('preventivi') ? conta(nPrev, 'preventivi', 'preventivi') : conta(S.pratiche.filter(p => p.fase !== 'chiuso').length, 'pratiche', 'pratiche')}</div>
     <div class="colonne">${blocco(tutto ? 'Tutte le attività' : 'Da fare oggi', [...fare.filter(x => x.quando < oggi).map(rigaFare), ...ev.map(rigaEvento), ...fare.filter(x => x.quando >= oggi).map(rigaFare)], 'Niente in sospeso.', `<button class="piatto" data-a="tutto">${tutto ? 'Mostra solo oggi' : 'Mostra tutte le attività'}</button>`)}
     <div class="solo-grande">${blocco('Da fare in ufficio', ufficio, 'Niente in attesa.')}${blocco('Pratiche', fasi.map(x => `<div class="riga"><div class="corpo" data-a="fase" data-id="${x.f}">${esc(NOMI_FASE[x.f] || x.f)}</div><span class="tag">${x.n}</span></div>`), 'Nessuna pratica aperta.')}</div></div>`;
   },
   pratiche() {
-    const q = norm(cerca);
-    const lista = S.pratiche.filter(p => (filtro ? p.fase === filtro : p.fase !== 'chiuso') && norm(p.cliente + ' ' + p.titolo).includes(q));
-    lista.sort((a, b) => FASI.indexOf(a.fase) - FASI.indexOf(b.fase) || (a.entro || '').localeCompare(b.entro || ''));
-    return testa('Pratiche', 'nuova-pratica', '+ Pratica') + barra() + `<div class="filtri"><button data-a="filtro" data-id="" class="${filtro ? '' : 'su'}">Aperte</button>${FASI.map(f => `<button data-a="filtro" data-id="${f}" class="${filtro === f ? 'su' : ''}">${NOMI_FASE[f] || f}</button>`).join('')}</div>`
-      + blocco(`${lista.length} pratiche`, lista.map(p => {
-        const tardi = p.fase !== 'chiuso' && p.entro && p.entro < isoOggi();
-        const ass = S.assistenze.some(a => a.praticaId === p.id && a.stato !== 'risolta');
-        return `<div class="riga ${tardi ? 'tardi' : ''}"><div class="corpo" data-a="apri-pratica" data-id="${esc(p.id)}"><span class="tag">${esc(NOMI_FASE[p.fase] || p.fase)}</span>${ass ? '<span class="tag ambra">assistenza</span>' : ''}<b>${esc(p.cliente)}</b> ${esc(p.titolo)}<small>${p.fase === 'chiuso' ? '' : esc(`${p.prossima || 'MANCA la prossima azione'} · ${p.chi} · ${giorno(p.entro)}`)}</small></div></div>`;
-      }), 'Nessuna pratica.');
+    return testa('Pratiche', 'nuova-pratica', '+ Pratica') + barra() + `<div class="filtri"><button data-a="filtro" data-id="" class="${filtro ? '' : 'su'}">Aperte</button>${FASI.map(f => `<button data-a="filtro" data-id="${f}" class="${filtro === f ? 'su' : ''}">${NOMI_FASE[f] || f}</button>`).join('')}</div><div id="lista">${LISTE.pratiche()}</div>`;
   },
   agenda() {
     const oggi = isoOggi(), ev = eventiDi(oggi, piu(oggi, 45));
@@ -194,62 +225,109 @@ const VISTE = {
     for (const e of ev) (perGiorno[dataDi(e.inizio)] ||= []).push(e);
     return testa('Agenda', 'nuovo-appuntamento', '+ Appuntamento') + (Object.keys(perGiorno).map(d => blocco(esc(giorno(d)), perGiorno[d].map(rigaEvento), '')).join('') || blocco('Prossimi giorni', [], 'Nessun appuntamento.'));
   },
-  magazzino() {
-    const q = norm(cerca), per = {};
-    for (const r of S.magazzino) if (norm(r.Stato) !== 'consegnato' && norm([r.Cliente, r.Riferimento, r.Fornitore, r.Descrizione].join(' ')).includes(q)) (per[r.Cliente || 'Senza cliente'] ||= []).push(r);
-    const ordini = S.ordini.filter(o => o.stato !== 'arrivato' && norm(o.cliente + ' ' + o.fornitore).includes(q));
-    return testa('Magazzino', 'arrivo', '+ Arrivo merce') + barra()
-      + blocco('Ordini in corso', ordini.map(o => `<div class="riga"><div class="corpo" data-a="apri-ordine" data-id="${esc(o.id)}"><span class="tag">${esc(o.stato)}</span><b>${esc(o.cliente)}</b> ${esc(o.fornitore)}<small>${esc(o.descrizione)} · ${esc(giorno(o.entro))}</small></div><div class="azioni"><button data-a="${o.stato === 'da ordinare' ? 'ord-ordinato' : 'ord-arrivato'}" data-id="${esc(o.id)}">${o.stato === 'da ordinare' ? 'Ordinato' : 'Arrivato'}</button></div></div>`), 'Nessun ordine aperto.', '<button class="piatto" data-a="nuovo-ordine">+ Ordine</button>')
-      + `<div class="colonne">${Object.keys(per).sort((a, b) => a.localeCompare(b)).map(c => blocco(esc(c), per[c].map(r => `<div class="riga"><div class="corpo"><b>${esc(r.Ambiente || r.Riferimento || r.Descrizione || 'Merce')}</b><small>${esc([r.Fornitore, r.NColli && r.NColli + ' colli', r.DataArrivo && 'arrivo ' + r.DataArrivo, r.Ubicazione, r.DataConsegnaPrevista && 'consegna ' + r.DataConsegnaPrevista, r.Note].filter(Boolean).join(' · '))}</small></div>
-        <div class="azioni">${puo('modifica') ? `<button class="primo" data-a="consegnato" data-id="${r.riga}">Consegnato</button><button data-a="manca" data-id="${r.riga}">Manca qualcosa</button>` : ''}</div></div>`), '')).join('') || blocco('Merce', [], 'Magazzino vuoto.')}</div>`;
+  magazzino() { return testa('Magazzino', 'arrivo', '+ Arrivo merce') + barra() + `<div id="lista">${LISTE.magazzino()}</div>`; },
+  intermittenti() {
+    const I = S.intermittenti;
+    if (!I) return '<div class="testa"><h1>Intermittenti</h1></div>' + blocco('Non abilitato', [], 'Il tuo utente non gestisce gli intermittenti.');
+    const oggi = isoOggi(), periodo = c => c.al === c.dal ? giorno(c.dal) : giorno(c.dal) + ' → ' + giorno(c.al);
+    const riga = c => `<div class="riga"><div class="corpo"><span class="tag ${c.stato === 'inviata' ? 'ok' : c.stato === 'da inviare' ? 'ambra' : ''}">${esc(c.stato)}</span><b>${esc(periodo(c))}</b><small>${esc(c.lavoratore)}</small></div>${puo('modifica') && ['da inviare', 'non confermata'].includes(c.stato) ? `<div class="azioni"><button data-a="int-annulla" data-id="${esc(c.id)}">Annulla</button></div>` : ''}</div>`;
+    const avanti = I.chiamate.filter(c => c.al >= oggi && !c.stato.startsWith('annullata')).sort((a, b) => a.dal.localeCompare(b.dal));
+    const passate = I.chiamate.filter(c => c.al < oggi || c.stato.startsWith('annullata')).slice(-8).reverse();
+    const mese = I.ore.filter(o => o.data.slice(0, 7) === oggi.slice(0, 7));
+    const tot = Math.round(mese.reduce((t, o) => t + (Number(String(o.ore).replace(',', '.')) || 0), 0) * 100) / 100;
+    return testa('Intermittenti', 'intermittente', '+ Chiamata') + (I.disponibile ? '' : '<div class="banda">Il foglio non è leggibile in questo momento: usa il bot Telegram.</div>')
+      + '<div class="banda">L’invio al Ministero lo confermi come sempre dal bot Telegram. Anche le ore si inseriscono lì.</div>'
+      + '<div class="colonne">' + blocco('In programma', avanti.map(riga), 'Nessuna chiamata in programma.')
+      + blocco(`Ore di questo mese: ${String(tot).replace('.', ',')}`, mese.map(o => `<div class="riga"><div class="corpo"><b>${esc(giorno(o.data))}</b><small>${esc(o.lavoratore)} · ${o.ore ? esc(String(o.ore).replace('.', ',')) + ' h' : 'ore da inserire'}</small></div></div>`), 'Nessuna ora registrata.')
+      + blocco('Passate e annullate', passate.map(riga), 'Nessuna.') + '</div>';
   },
   assistenze() {
     const ordine = ['da inviare', 'arrivato', 'inviata', 'in arrivo', 'risolta'];
     return testa('Assistenze', 'nuova-assistenza', '+ Assistenza') + ordine.map(st => {
       const l = S.assistenze.filter(a => a.stato === st).slice(st === 'risolta' ? -10 : 0);
       return l.length ? blocco(st, l.map(a => `<div class="riga"><div class="corpo" data-a="apri-assistenza" data-id="${esc(a.id)}"><b>${esc(a.cliente)}</b> ${a.foto ? '📷' : ''}<small>${esc(a.descrizione)}${a.fornitore ? ' · ' + esc(a.fornitore) : ''}</small></div></div>`), '') : '';
-    }).join('') || testa('Assistenze', 'nuova-assistenza', '+ Assistenza') + blocco('Assistenze', [], 'Nessuna assistenza.');
+    }).join('') + (S.assistenze.length ? '' : blocco('Assistenze', [], 'Nessuna assistenza.'));
   },
   preventivi() {
     return testa('Preventivi', 'nuovo-preventivo', '+ Preventivo') + ['da inviare', 'inviato', 'accettato', 'rifiutato'].map(st => blocco(st, S.preventivi.filter(q => q.stato === st).map(q => `<div class="riga"><div class="corpo" data-a="apri-preventivo" data-id="${esc(q.id)}"><b>${esc(q.cliente)}</b> ${esc(q.titolo)}<small>${esc([q.importo && '€ ' + q.importo, q.entro && giorno(q.entro), q.pdf && 'PDF allegato'].filter(Boolean).join(' · '))}</small></div></div>`), 'Nessuno.')).join('');
   },
-  contatti() {
-    const q = norm(cerca), l = S.contatti.filter(c => norm(c.nome + ' ' + c.telefono + ' ' + c.note).includes(q));
-    return `<div class="testa"><h1>Contatti</h1></div>` + barra() + blocco(`${l.length} contatti`, l.slice(0, 80).map(c => `<div class="riga"><div class="corpo"><b>${esc(c.nome)}</b><small>${esc([c.telefono, c.mail, c.indirizzo, c.note].filter(Boolean).join(' · '))}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}</div></div>`), 'Nessun contatto.');
-  },
+  contatti() { return `<div class="testa"><h1>Contatti</h1></div>` + barra() + `<div id="lista">${LISTE.contatti()}</div>`; },
   altro() {
     const voce = (t, a) => `<div class="riga"><div class="corpo" data-a="${a[0]}" data-id="${a[1] || ''}"><b>${t}</b></div></div>`;
-    return `<div class="testa"><h1>Altro</h1></div>` + blocco('Sezioni', [voce('Assistenze', ['vai', 'assistenze']), voce('Preventivi', ['vai', 'preventivi']), voce('Contatti', ['vai', 'contatti']), voce('Intermittenti', ['intermittente']), voce('Aggiorna i dati', ['aggiorna']), voce('Esci da questo dispositivo', ['esci'])], '')
+    return `<div class="testa"><h1>Altro</h1></div>` + blocco('Sezioni', [voce('Assistenze', ['vai', 'assistenze']), voce('Preventivi', ['vai', 'preventivi']), voce('Contatti', ['vai', 'contatti']), ...(puo('intermittenti') ? [voce('Intermittenti', ['vai', 'intermittenti'])] : []), voce('Aggiorna i dati', ['aggiorna']), voce('Esci da questo dispositivo', ['esci'])], '')
       + (S.utente.admin ? blocco('Utenti', S.utenti.map(u => `<div class="riga"><div class="corpo" data-a="apri-utente" data-id="${esc(u.email)}"><b>${esc(u.nome)}</b> <span class="tag ${u.attivo ? 'ok' : ''}">${u.attivo ? u.ruolo : 'disattivato'}</span><small>${esc(u.email)}</small></div></div>`), '', '<button class="piatto" data-a="apri-utente" data-id="">+ Utente</button>') : '');
+  },
+};
+const LISTE = {
+  pratiche() {
+    const q = norm(cerca);
+    const lista = S.pratiche.filter(p => (filtro ? p.fase === filtro : p.fase !== 'chiuso') && norm(p.cliente + ' ' + p.titolo).includes(q));
+    lista.sort((a, b) => FASI.indexOf(a.fase) - FASI.indexOf(b.fase) || (a.entro || '').localeCompare(b.entro || ''));
+    return blocco(`${lista.length} pratiche`, lista.map(p => {
+      const tardi = p.fase !== 'chiuso' && p.entro && p.entro < isoOggi();
+      const ass = S.assistenze.some(a => a.praticaId === p.id && a.stato !== 'risolta');
+      return `<div class="riga ${tardi ? 'tardi' : ''}"><div class="corpo" data-a="apri-pratica" data-id="${esc(p.id)}"><span class="tag">${esc(NOMI_FASE[p.fase] || p.fase)}</span>${ass ? '<span class="tag ambra">assistenza</span>' : ''}<b>${esc(p.cliente)}</b> ${esc(p.titolo)}<small>${p.fase === 'chiuso' ? '' : esc(`${p.prossima || 'MANCA la prossima azione'} · ${p.chi} · ${giorno(p.entro)}`)}</small></div></div>`;
+    }), 'Nessuna pratica.');
+  },
+  magazzino() {
+    const q = norm(cerca), per = {};
+    for (const r of S.magazzino) if (norm(r.Stato) !== 'consegnato' && norm([r.Cliente, r.Riferimento, r.Fornitore, r.Descrizione].join(' ')).includes(q)) (per[r.Cliente || 'Senza cliente'] ||= []).push(r);
+    const ordini = S.ordini.filter(o => ordineAperto(o) && norm(o.cliente + ' ' + o.fornitore).includes(q));
+    return blocco('Ordini in corso', ordini.map(o => `<div class="riga"><div class="corpo" data-a="apri-ordine" data-id="${esc(o.id)}"><span class="tag">${esc(o.stato)}</span><b>${esc(o.cliente)}</b> ${esc(o.fornitore)}<small>${esc(o.descrizione)} · ${esc(giorno(o.entro))}</small></div>${puo('modifica') ? `<div class="azioni"><button data-a="${o.stato === 'da ordinare' ? 'ord-ordinato' : 'ord-arrivato'}" data-id="${esc(o.id)}">${o.stato === 'da ordinare' ? 'Ordinato' : 'Arrivato'}</button></div>` : ''}</div>`), 'Nessun ordine aperto.', puo('modifica') ? '<button class="piatto" data-a="nuovo-ordine">+ Ordine</button>' : '')
+      + `<div class="colonne">${Object.keys(per).sort((a, b) => a.localeCompare(b)).map(c => blocco(esc(c), per[c].map(r => `<div class="riga"><div class="corpo" data-a="apri-merce" data-id="${r.riga}"><b>${esc(r.Ambiente || r.Riferimento || r.Descrizione || 'Merce')}</b><small>${esc([r.Fornitore, r.NColli && r.NColli + ' colli', r.DataArrivo && 'arrivo ' + r.DataArrivo, r.Ubicazione, r.DataConsegnaPrevista && 'consegna ' + r.DataConsegnaPrevista, r.Note].filter(Boolean).join(' · '))}</small></div>
+        <div class="azioni">${puo('modifica') ? `<button class="primo" data-a="consegnato" data-id="${r.riga}">Consegnato</button><button data-a="manca" data-id="${r.riga}">Manca qualcosa</button>` : ''}</div></div>`), '')).join('') || blocco('Merce', [], 'Magazzino vuoto.')}</div>`;
+  },
+  contatti() {
+    const q = norm(cerca), l = S.contatti.filter(c => norm(c.nome + ' ' + c.telefono + ' ' + c.note).includes(q));
+    return blocco(`${l.length} contatti`, l.slice(0, 80).map(c => `<div class="riga"><div class="corpo"><b>${esc(c.nome)}</b><small>${esc([c.telefono, c.mail, c.indirizzo, c.note].filter(Boolean).join(' · '))}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}</div></div>`), 'Nessun contatto.');
   },
 };
 const testa = (t, a, b) => `<div class="testa"><h1>${t}</h1>${puo('modifica') ? `<button class="legno" data-a="${a}">${b}</button>` : ''}</div>`;
 const barra = () => `<input class="cerca" id="cerca" type="search" placeholder="Cerca…" value="${esc(cerca)}">`;
 
-const MENU_GRANDE = [['home', 'Home'], ['pratiche', 'Pratiche'], ['agenda', 'Agenda'], ['magazzino', 'Magazzino'], ['assistenze', 'Assistenze'], ['preventivi', 'Preventivi'], ['contatti', 'Contatti'], ['altro', 'Altro']];
+const MENU_GRANDE = [['home', 'Home'], ['pratiche', 'Pratiche'], ['agenda', 'Agenda'], ['magazzino', 'Magazzino'], ['assistenze', 'Assistenze'], ['preventivi', 'Preventivi'], ['intermittenti', 'Intermittenti'], ['contatti', 'Contatti'], ['altro', 'Altro']];
 const MENU_PICCOLO = [['home', 'Home'], ['pratiche', 'Pratiche'], ['agenda', 'Agenda'], ['magazzino', 'Magazzino'], ['altro', 'Altro']];
 
 function disegna() {
   if (!token) return paginaAccesso();
   if (!S) { $('#app').innerHTML = `<div class="accesso">${offline ? 'Non riesco a caricare i dati. <button id="riprova">Riprova</button>' : 'Carico i dati…'}</div>`; if ($('#riprova')) $('#riprova').onclick = aggiorna; return; }
-  const menu = (voci) => voci.filter(v => v[0] !== 'preventivi' || puo('preventivi')).map(([v, t]) => `<button data-a="vai" data-id="${v}" class="${vista === v ? 'su' : ''}">${t}</button>`).join('');
+  const menu = (voci) => voci.filter(v => (v[0] !== 'preventivi' || puo('preventivi')) && (v[0] !== 'intermittenti' || puo('intermittenti'))).map(([v, t]) => `<button data-a="vai" data-id="${v}" class="${vista === v ? 'su' : ''}">${t}</button>`).join('');
   const fuoco = document.activeElement && document.activeElement.id === 'cerca';
+  const scriveva = document.activeElement && document.activeElement.id === 'frase';
+  if ($('#frase')) bozza = $('#frase').value;
   $('#app').innerHTML = `<nav class="lato"><b>Giovannini</b>${menu(MENU_GRANDE)}</nav><main>
     ${offline ? '<div class="banda">Senza segnale: vedi gli ultimi dati scaricati. Le assistenze vengono salvate e spedite dopo.</div>' : ''}
-    ${inCoda ? `<div class="banda">${inCoda === 1 ? '1 assistenza' : inCoda + ' assistenze'} sul telefono, in attesa di segnale.</div>` : ''}
+    ${inCoda ? `<div class="banda" data-a="coda">${inCoda === 1 ? '1 assistenza' : inCoda + ' assistenze'} sul telefono, ${bloccate ? 'da controllare: tocca qui.' : 'in attesa di segnale.'}</div>` : ''}
     ${VISTE[vista]()}</main><nav class="giu">${menu(MENU_PICCOLO)}</nav>`;
   const c = $('#cerca');
-  if (c) { c.oninput = () => { cerca = c.value; disegna(); }; if (fuoco) { c.focus(); c.setSelectionRange(c.value.length, c.value.length); } }
+  if (c) { c.oninput = () => { cerca = c.value; $('#lista').innerHTML = LISTE[vista](); }; if (fuoco) { c.focus(); c.setSelectionRange(c.value.length, c.value.length); } }
+  if ($('#parla')) { collegaParla(); if (scriveva) $('#frase').focus(); }
 }
-
 // ---------- finestre ----------
+let voce = false, ignora = false, sporco = false, nota = '';
+const aperto = () => !$('#foglio').hidden;
 function apri(titolo, html, pronto) {
   const f = $('#foglio');
-  f.innerHTML = `<div class="dentro" role="dialog" aria-label="${esc(titolo)}"><div class="titolo"><h1>${esc(titolo)}</h1><button class="piatto" data-a="chiudi">Chiudi</button></div>${html}</div>`;
+  f.innerHTML = `<div class="dentro" role="dialog" aria-label="${esc(titolo)}"><div class="titolo"><h1>${esc(titolo)}</h1><button class="piatto" data-a="chiudi">Chiudi</button></div>${nota ? `<div class="banda">${esc(nota)}</div>` : ''}${html}</div>`;
+  nota = ''; sporco = false;
   f.hidden = false;
+  if (!voce) { history.pushState({ foglio: 1 }, ''); voce = true; }
   if (pronto) pronto(f);
 }
-function chiudi() { $('#foglio').hidden = true; $('#foglio').innerHTML = ''; }
+function chiudi() {
+  $('#foglio').hidden = true; $('#foglio').innerHTML = ''; sporco = false;
+  // il passo indietro parte dopo, così se si apre subito un'altra finestra non la chiude
+  setTimeout(() => { if (!aperto() && voce) { voce = false; ignora = true; history.back(); } }, 0);
+}
+const lascia = () => !sporco || confirm('Chiudo senza salvare?');
+function richiudi() { if (lascia()) chiudi(); }
+addEventListener('popstate', () => {
+  if (ignora) { ignora = false; return; }
+  if (!aperto()) return;
+  voce = false;
+  if (lascia()) chiudi(); else { history.pushState({ foglio: 1 }, ''); voce = true; }
+});
+document.addEventListener('input', ev => { if (ev.target.closest('#foglio form')) sporco = true; });
 const campo = (n, etichetta, val = '', extra = '') => `<label for="c-${n}">${etichetta}</label><input id="c-${n}" name="${n}" value="${esc(val)}" ${extra}>`;
 const area = (n, etichetta, val = '', extra = '') => `<label for="c-${n}">${etichetta}</label><textarea id="c-${n}" name="${n}" ${extra}>${esc(val)}</textarea>`;
 const scelta = (n, etichetta, voci, val) => `<label for="c-${n}">${etichetta}</label><select id="c-${n}" name="${n}">${voci.map(v => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(NOMI_FASE[v] || v || '—')}</option>`).join('')}</select>`;
@@ -281,18 +359,18 @@ function chiediData(titolo, fatto) {
   });
 }
 
-function pratica(p = {}, nota) {
-  const nuovo = !p.id;
+function pratica(p = {}, avviso) {
+  const nuovo = !p.id, nid = nuovo ? nuovoNid('P') : undefined;
   const colle = nuovo ? '' : [
     ...S.ordini.filter(o => o.praticaId === p.id).map(o => `<div class="riga"><div class="corpo" data-a="apri-ordine" data-id="${esc(o.id)}"><span class="tag">ordine ${esc(o.stato)}</span>${esc(o.fornitore)} ${esc(o.descrizione)}</div></div>`),
     ...S.assistenze.filter(a => a.praticaId === p.id).map(a => `<div class="riga"><div class="corpo" data-a="apri-assistenza" data-id="${esc(a.id)}"><span class="tag ambra">assistenza ${esc(a.stato)}</span>${esc(a.descrizione)}</div></div>`),
     ...S.preventivi.filter(q => q.praticaId === p.id).map(q => `<div class="riga"><div class="corpo" data-a="apri-preventivo" data-id="${esc(q.id)}"><span class="tag">preventivo ${esc(q.stato)}</span>${esc(q.titolo)}</div></div>`),
   ].join('') + `<div class="fine"><button type="button" data-a="nuovo-ordine" data-id="${esc(p.id)}">+ Ordine</button><button type="button" data-a="nuova-assistenza" data-id="${esc(p.id)}">+ Assistenza</button>${puo('preventivi') ? `<button type="button" data-a="nuovo-preventivo" data-id="${esc(p.id)}">+ Preventivo</button>` : ''}</div>`;
-  modulo(nuovo ? 'Nuova pratica' : p.cliente, (nota ? `<div class="banda">${esc(nota)}</div>` : '') + campoCliente(p.cliente) + campo('titolo', 'Lavoro (es. cucina)', p.titolo)
+  modulo(nuovo ? 'Nuova pratica' : p.cliente, (avviso ? `<div class="banda">${esc(avviso)}</div>` : '') + campoCliente(p.cliente) + campo('titolo', 'Lavoro (es. cucina)', p.titolo)
     + `<div class="due"><div>${scelta('fase', 'Fase', FASI, p.fase || 'appuntamento')}</div><div>${scelta('chi', 'Chi fa la prossima azione', S.persone, p.chi || S.utente.nome)}</div></div>`
-    + campo('prossima', 'Prossima azione', nota ? '' : p.prossima, 'placeholder="es. prendere le misure"') + campo('entro', 'Entro il', nota ? '' : p.entro, 'type="date"')
+    + campo('prossima', 'Prossima azione', p.prossima, 'placeholder="es. prendere le misure"') + campo('entro', 'Entro il', p.entro, 'type="date"')
     + `<div class="due"><div>${campo('telefono', 'Telefono', p.telefono, 'type="tel"')}</div><div>${campo('indirizzo', 'Indirizzo', p.indirizzo)}</div></div>` + area('note', 'Note', p.note) + colle,
-    'Salva', d => fai('pratica_salva', { pratica: { id: p.id, ...d } }, 'Pratica salvata'),
+    'Salva', d => fai('pratica_salva', { pratica: { id: p.id, nid, ...d } }, 'Pratica salvata'),
     form => { form.elements.cliente.onchange = () => { const c = S.contatti.find(x => x.nome === form.elements.cliente.value); if (c) { form.elements.telefono.value ||= c.telefono; form.elements.indirizzo.value ||= c.indirizzo; } }; });
 }
 
@@ -305,13 +383,15 @@ async function riduci(file) {       // foto a 1600 px per spedirle in fretta
 }
 function nuovaAssistenza(base = {}) {
   const foto = [];
-  modulo('Nuova assistenza', campoCliente(base.cliente) + area('descrizione', 'Cosa è successo', base.descrizione, 'required placeholder="es. anta rigata, va riordinata"')
-    + `<label>Foto</label><input type="file" id="scatta" accept="image/*" multiple><div class="foto"></div>`
+  const nuovoIdAss = base.id || nuovoNid('A');
+  modulo(base.id ? 'Modifica assistenza' : 'Nuova assistenza', campoCliente(base.cliente) + area('descrizione', 'Cosa è successo', base.descrizione, 'required placeholder="es. anta rigata, va riordinata"')
+    + `<label>${base.id ? 'Aggiungi foto' : 'Foto'}</label><input type="file" id="scatta" accept="image/*" multiple><div class="foto"></div>`
     + campo('fornitore', 'Fornitore (se lo sai)', base.fornitore, 'list="forn"') + `<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>`,
     'Salva', async d => {
-      const id = 'A' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-      const dati = { assistenza: { id, praticaId: base.praticaId || '', ...d }, file: foto.map((x, i) => ({ nome: `foto-${id}-${i + 1}.jpg`, tipo: 'image/jpeg', dati: x })) };
-      await coda.metti({ k: id, azione: 'assistenza_salva', dati });   // prima sul telefono, poi spedisco
+      const id = nuovoIdAss, marca = Date.now().toString(36);
+      const dati = { assistenza: { id, praticaId: base.praticaId || '', ...(base.id ? { modifica: true } : {}), ...d }, file: foto.map((x, i) => ({ nome: `foto-${id}-${marca}-${i + 1}.jpg`, tipo: 'image/jpeg', dati: x })) };
+      try { await coda.metti({ k: id + marca, azione: 'assistenza_salva', dati }); }   // prima sul telefono, poi spedisco
+      catch (e) { return fai('assistenza_salva', dati, 'Assistenza salvata'); }
       inCoda++; chiudi();
       avvisa(navigator.onLine ? 'Salvo l’assistenza…' : 'Salvata sul telefono: parte quando torna il segnale');
       disegna(); spedisciCoda();
@@ -320,7 +400,7 @@ function nuovaAssistenza(base = {}) {
     form => {
       form.querySelector('#scatta').onchange = async ev => {
         for (const f of [...ev.target.files].slice(0, 8 - foto.length)) {
-          try { const b = await riduci(f); foto.push(b); form.querySelector('.foto').insertAdjacentHTML('beforeend', `<img alt="" src="data:image/jpeg;base64,${b}">`); }
+          try { const b = await riduci(f); foto.push(b); sporco = true; form.querySelector('.foto').insertAdjacentHTML('beforeend', `<img alt="" src="data:image/jpeg;base64,${b}">`); }
           catch (e) { avvisa('Foto non leggibile', true); }
         }
         ev.target.value = '';
@@ -334,7 +414,10 @@ function assistenza(a) {
   apri(a.cliente + ' · assistenza', `<p><span class="tag">${esc(a.stato)}</span> ${esc(a.descrizione)}<br><small>Aperta da ${esc(a.da)} il ${esc(giorno(a.creata))}${a.inviata ? ' · inviata il ' + esc(giorno(a.inviata)) + ' a ' + esc(a.email) : ''}</small></p>
     <div class="foto">${a.foto ? '<button type="button" id="vedi">Vedi le foto</button>' : '<small>Nessuna foto</small>'}</div>
     ${puoInviare ? `<form><h2>Mail al fornitore</h2>${campo('fornitore', 'Fornitore', a.fornitore, 'list="forn" required')}<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>${campo('email', 'Mail del fornitore', a.email || (f0 || {}).email, 'type="email" required')}${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}<div class="fine"><button class="primo">Invia la mail da info@</button></div></form>` : ''}
+    ${puo('modifica') ? '<div class="fine"><button type="button" id="ritocca">Modifica o aggiungi foto</button></div>' : ''}
     ${puo('modifica') && a.stato !== 'risolta' ? `<div class="fine">${a.stato === 'da inviare' ? '' : '<button data-a="ass-arrivato" data-id="' + esc(a.id) + '">Ricambio arrivato</button>'}<button data-a="ass-risolta" data-id="${esc(a.id)}">Risolta</button></div>` : ''}`, f => {
+    const ritocca = f.querySelector('#ritocca');
+    if (ritocca) ritocca.onclick = () => nuovaAssistenza({ id: a.id, cliente: a.cliente, descrizione: a.descrizione, fornitore: a.fornitore, praticaId: a.praticaId });
     const vedi = f.querySelector('#vedi');
     if (vedi) vedi.onclick = async () => {
       vedi.disabled = true;
@@ -355,16 +438,18 @@ function assistenza(a) {
   });
 }
 function ordine(o = {}) {
+  const nid = o.id ? undefined : nuovoNid('O');
   const p = S.pratiche.find(x => x.id === o.praticaId) || {};
   modulo(o.id ? 'Ordine' : 'Nuovo ordine', campoCliente(o.cliente || p.cliente) + campo('fornitore', 'Fornitore', o.fornitore, 'required list="forn"') + `<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>`
-    + area('descrizione', 'Cosa', o.descrizione) + `<div class="due"><div>${scelta('stato', 'Stato', ['da ordinare', 'ordinato', 'arrivato'], o.stato || 'da ordinare')}</div><div>${campo('entro', 'Da fare / atteso entro', o.entro || isoOggi(), 'type="date" required')}</div></div>` + scelta('chi', 'Chi se ne occupa', S.persone, o.chi || S.utente.nome),
-    'Salva', d => fai('ordine_salva', { ordine: { id: o.id, praticaId: o.praticaId || '', ...d } }, 'Ordine salvato'));
+    + area('descrizione', 'Cosa', o.descrizione) + `<div class="due"><div>${scelta('stato', 'Stato', ['da ordinare', 'ordinato', 'arrivato', 'annullato'], o.stato || 'da ordinare')}</div><div>${campo('entro', 'Da fare / atteso entro', o.entro || isoOggi(), 'type="date" required')}</div></div>` + scelta('chi', 'Chi se ne occupa', S.persone, o.chi || S.utente.nome),
+    'Salva', d => fai('ordine_salva', { ordine: { id: o.id, nid, praticaId: o.praticaId || '', ...d } }, 'Ordine salvato'));
 }
 function preventivo(q = {}) {
+  const nid = q.id ? undefined : nuovoNid('Q');
   const p = S.pratiche.find(x => x.id === q.praticaId) || {};
   modulo(q.id ? 'Preventivo' : 'Nuovo preventivo', campoCliente(q.cliente || p.cliente) + campo('titolo', 'Oggetto', q.titolo || p.titolo)
     + `<div class="due"><div>${campo('importo', 'Importo €', q.importo, 'inputmode="decimal"')}</div><div>${scelta('stato', 'Stato', ['da inviare', 'inviato', 'accettato', 'rifiutato'], q.stato || 'da inviare')}</div></div>`
-    + campo('entro', 'Ricontattare il', q.entro, 'type="date"') + `<label>PDF già fatto ${q.pdf ? '(ce n’è già uno: sceglilo solo per sostituirlo)' : ''}</label><input type="file" id="pdf" accept="application/pdf">`,
+    + campo('entro', 'Ricontattare il', q.entro, 'type="date"') + `<label>PDF già fatto ${q.pdf ? '(ce n’è già uno: sceglilo solo per sostituirlo)' : ''}</label><input type="file" id="pdf" accept="application/pdf">` + (q.pdf ? '<div class="fine"><button type="button" id="vedipdf">Scarica il PDF allegato</button></div>' : ''),
     'Salva', async (d, form) => {
       const f = form.querySelector('#pdf').files[0], file = [];
       if (f) {
@@ -372,34 +457,167 @@ function preventivo(q = {}) {
         const b = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.readAsDataURL(f); });
         file.push({ nome: f.name, tipo: 'application/pdf', dati: b });
       }
-      return fai('preventivo_salva', { preventivo: { id: q.id, praticaId: q.praticaId || '', ...d }, file }, 'Preventivo salvato');
+      return fai('preventivo_salva', { preventivo: { id: q.id, nid, praticaId: q.praticaId || '', ...d }, file }, 'Preventivo salvato');
+    }, form => {
+      const b = form.querySelector('#vedipdf');
+      if (b) b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const j = await chiama('foto', { id: q.id });
+          if (!j.ok || !j.file.length) throw new Error();
+          const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(j.file[0].dati), c => c.charCodeAt(0))], { type: j.file[0].tipo }));
+          b.outerHTML = `<a href="${url}" download="preventivo.pdf">Tocca qui per aprire il PDF</a>`;
+        } catch (e) { b.disabled = false; avvisa('Non riesco a scaricare il PDF', true); }
+      };
     });
 }
-function arrivo(o) {
-  modulo('Arrivo merce', campoCliente(o && o.cliente, 'Cliente') + `<div class="due"><div>${campo('Fornitore', 'Fornitore', o && o.fornitore)}</div><div>${campo('NColli', 'Colli', '', 'inputmode="numeric"')}</div></div>`
-    + campo('Ambiente', 'Ambiente (cucina, camera…)') + campo('Riferimento', 'Riferimento') + campo('Descrizione', 'Descrizione', o && o.descrizione) + campo('Ubicazione', 'Dove l’hai messo') + campo('Note', 'Note'),
-    'Registra arrivo', d => fai('merce_arrivo', { merce: d, ordineId: o && o.id }, 'Arrivo registrato'));
+function arrivo(o = {}) {
+  modulo('Arrivo merce', campoCliente(o.cliente, 'Cliente') + `<div class="due"><div>${campo('Fornitore', 'Fornitore', o.fornitore)}</div><div>${campo('NColli', 'Colli', o.colli, 'inputmode="numeric"')}</div></div>`
+    + campo('Ambiente', 'Ambiente (cucina, camera…)', o.ambiente) + campo('Riferimento', 'Riferimento', o.riferimento) + campo('Descrizione', 'Descrizione', o.descrizione) + campo('Ubicazione', 'Dove l’hai messo', o.ubicazione) + campo('Note', 'Note', o.note),
+    'Registra arrivo', d => fai('merce_arrivo', { merce: d, ordineId: o.id }, 'Arrivo registrato'));
 }
-function appuntamento() {
-  modulo('Nuovo appuntamento', campo('titolo', 'Titolo (cliente + cosa)', '', 'required placeholder="es. Rossi sopralluogo"') + campo('data', 'Giorno', isoOggi(), `type="date" required min="${isoOggi()}"`)
-    + `<div class="due"><div>${campo('dalle', 'Dalle', '09:30', 'type="time" required')}</div><div>${campo('alle', 'Alle', '11:30', 'type="time" required')}</div></div>`
-    + scelta('chi', 'Chi ci va', S.persone, S.utente.nome) + campo('luogo', 'Indirizzo') + area('note', 'Note'),
-    'Metti in calendario', d => {
-      const sovr = S.agenda.filter(e => dataDi(e.inizio) === d.data && e.chi.includes(d.chi) && ora(e.inizio) < d.alle && ora(e.fine) > d.dalle);
+const rifMerce = r => ({ riga: r.riga, id: r.ID, cliente: r.Cliente });
+function merce(r) {
+  modulo('Merce in magazzino', campoCliente(r.Cliente, 'Cliente') + `<div class="due"><div>${campo('Fornitore', 'Fornitore', r.Fornitore)}</div><div>${campo('NColli', 'Colli', r.NColli, 'inputmode="numeric"')}</div></div>`
+    + campo('Ambiente', 'Ambiente', r.Ambiente) + campo('Riferimento', 'Riferimento', r.Riferimento) + campo('Descrizione', 'Descrizione', r.Descrizione) + campo('Ubicazione', 'Dove si trova', r.Ubicazione) + campo('Note', 'Note', r.Note),
+    'Salva', d => fai('merce_modifica', { riga: rifMerce(r), merce: d }, 'Magazzino aggiornato'));
+}
+const piuOre = (hm, n) => { const [h, m] = hm.split(':').map(Number); return h + n > 23 ? '23:59' : String(h + n).padStart(2, '0') + ':' + String(m).padStart(2, '0'); };
+function appuntamento(e, bozzaEv = {}) {
+  const conOra = e && e.inizio.length > 10;
+  const v = e ? {
+    titolo: e.titolo, data: dataDi(e.inizio), dalle: conOra ? ora(e.inizio) : '09:30', alle: conOra ? ora(e.fine) : '11:30', chi: e.chi[0] || '', luogo: e.luogo,
+    note: e.descrizione.split('\n').filter(r => !/^(aggiunto|modificato) da /i.test(r.trim())).join('\n'),
+  } : { ...bozzaEv, data: bozzaEv.data || isoOggi(), dalle: bozzaEv.dalle || '09:30', alle: bozzaEv.alle || piuOre(bozzaEv.dalle || '09:30', bozzaEv.dalle ? 1 : 2), chi: bozzaEv.chi || S.utente.nome };
+  modulo(e ? 'Modifica appuntamento' : 'Nuovo appuntamento', campo('titolo', 'Titolo (cliente + cosa)', v.titolo, 'required placeholder="es. Rossi sopralluogo"') + campo('data', 'Giorno', v.data, `type="date" required min="${isoOggi()}"`)
+    + `<div class="due"><div>${campo('dalle', 'Dalle', v.dalle, 'type="time" required')}</div><div>${campo('alle', 'Alle', v.alle, 'type="time" required')}</div></div>`
+    + scelta('chi', 'Chi ci va', ['', ...S.persone], v.chi) + campo('luogo', 'Indirizzo', v.luogo) + area('note', 'Note', v.note),
+    e ? 'Salva le modifiche' : 'Metti in calendario', d => {
+      if (d.alle <= d.dalle) { avvisa('L’ora di fine è prima dell’inizio', true); return false; }
+      const sovr = d.chi ? S.agenda.filter(x => (!e || x.id !== e.id) && x.inizio.length > 10 && dataDi(x.inizio) === d.data && x.chi.includes(d.chi) && ora(x.inizio) < d.alle && ora(x.fine) > d.dalle) : [];
       if (sovr.length && !confirm(`${d.chi} ha già "${sovr[0].titolo}" in quell'orario. Salvo lo stesso?`)) return false;
-      return fai('appuntamento_nuovo', { evento: d }, 'Appuntamento in calendario');
+      return fai(e ? 'appuntamento_modifica' : 'appuntamento_nuovo', { evento: { ...d, id: e && e.id } }, e ? 'Appuntamento modificato' : 'Appuntamento in calendario');
     });
 }
+function evento(e) {
+  const nostro = e.cal === 'negozio';
+  apri(e.titolo, `<p>${esc(giorno(dataDi(e.inizio)))} ${esc(ora(e.inizio))}${e.fine && e.inizio.length > 10 ? ' – ' + esc(ora(e.fine)) : ''}<br>${esc(e.chi.join(', '))}<br>${esc(e.luogo)}</p><p style="white-space:pre-wrap">${esc(e.descrizione.replace(/<[^>]+>/g, ' '))}</p>`
+    + (puo('modifica') ? nostro ? '<div class="fine"><button id="evannulla">Annulla appuntamento</button><button class="primo" id="evmodifica">Modifica</button></div>' : '<p><small>Questo appuntamento viene da FamilyWall: si modifica da lì.</small></p>' : ''), f => {
+    const m = f.querySelector('#evmodifica'), a = f.querySelector('#evannulla');
+    if (m) m.onclick = () => appuntamento(e);
+    if (a) a.onclick = async () => { if (confirm(`Annullo "${e.titolo}" del ${giorno(dataDi(e.inizio))}?`) && await fai('appuntamento_annulla', { id: e.id }, 'Appuntamento annullato')) chiudi(); };
+  });
+}
+function chiamataInt(v = {}) {
+  const I = S.intermittenti;
+  if (!I || !puo('intermittenti')) return avvisa('Il tuo utente non gestisce gli intermittenti.', true);
+  const oggi = isoOggi();
+  modulo('Nuova chiamata', scelta('lavoratore', 'Lavoratore', I.lavoratori, I.lavoratori[0]) + `<div class="due"><div>${campo('dal', 'Dal giorno', v.dal, `type="date" required min="${oggi}"`)}</div><div>${campo('al', 'Al (se più giorni)', v.al && v.al !== v.dal ? v.al : '', `type="date" min="${oggi}"`)}</div></div>`
+    + '<p><small>Registro la chiamata e preparo il PDF. L’invio al Ministero lo confermi su Telegram, come sempre.</small></p>',
+    'Registra la chiamata', d => {
+      const al = d.al || d.dal;
+      if (al < d.dal) { avvisa('La data finale è prima di quella iniziale', true); return false; }
+      if (!confirm(`Chiamata di ${d.lavoratore}: ${d.dal === al ? giorno(d.dal) : 'dal ' + giorno(d.dal) + ' al ' + giorno(al)}. Confermi?`)) return false;
+      return fai('int_nuova', { chiamata: { ...d, al } }, 'Chiamata registrata: PDF mandato su Telegram');
+    });
+}
+
 function utente(u = {}) {
   const per = u.permessi || ['modifica'];
   const sp = (n, t, v) => `<label class="spunta"><input type="checkbox" name="${n}" ${v ? 'checked' : ''}>${t}</label>`;
   modulo(u.email ? u.nome : 'Nuovo utente', campo('nome', 'Nome', u.nome, 'required') + campo('email', 'Mail', u.email, `type="email" required ${u.email ? 'readonly' : ''}`)
-    + scelta('ruolo', 'Ruolo', ['utente', 'admin'], u.ruolo || 'utente') + sp('attivo', 'Può entrare', u.attivo ?? true) + sp('modifica', 'Può modificare', per.includes('modifica')) + sp('invio', 'Può inviare mail ai fornitori', per.includes('invio')) + sp('preventivi', 'Vede i preventivi', per.includes('preventivi')),
-    'Salva', d => fai('utente_salva', { utente: { nome: d.nome, email: d.email, ruolo: d.ruolo, attivo: !!d.attivo, permessi: ['modifica', 'invio', 'preventivi'].filter(p => d[p]) } }, 'Utente salvato'));
+    + scelta('ruolo', 'Ruolo', ['utente', 'admin'], u.ruolo || 'utente') + sp('attivo', 'Può entrare', u.attivo ?? true) + sp('modifica', 'Può modificare', per.includes('modifica')) + sp('invio', 'Può inviare mail ai fornitori', per.includes('invio')) + sp('preventivi', 'Vede i preventivi', per.includes('preventivi')) + sp('intermittenti', 'Gestisce gli intermittenti', per.includes('intermittenti')),
+    'Salva', d => fai('utente_salva', { utente: { nome: d.nome, email: d.email, ruolo: d.ruolo, attivo: !!d.attivo, permessi: ['modifica', 'invio', 'preventivi', 'intermittenti'].filter(p => d[p]) } }, 'Utente salvato'));
 }
 function consegna(righe) {
-  const rif = righe.map(r => ({ riga: r.riga, id: r.ID }));
+  const rif = righe.map(rifMerce);
   return fai('merce_consegnata', { righe: rif }, `${righe[0].Cliente}: consegnato`, ['Annulla', () => fai('merce_riapri', { righe: rif }, 'Consegna annullata')]);
+}
+
+function scegliConsegna(titolo, l) {
+  if (!l.length) return avvisa('Non trovo merce in magazzino per questo cliente.', true);
+  apri(titolo, `<p>Togli la spunta a quello che non è stato consegnato.</p>${l.map(r => `<label class="spunta"><input type="checkbox" value="${r.riga}" checked>${esc([r.Cliente, r.Ambiente, r.Fornitore, r.NColli && r.NColli + ' colli'].filter(Boolean).join(' · '))}</label>`).join('')}<div class="fine"><button id="manca">Manca qualcosa</button><button class="primo" id="okcons">Consegnato</button></div>`, f => {
+    f.querySelector('#okcons').onclick = async () => { const s = [...f.querySelectorAll('input:checked')].map(i => l.find(r => String(r.riga) === i.value)); if (s.length && await consegna(s)) chiudi(); };
+    f.querySelector('#manca').onclick = () => nuovaAssistenza({ cliente: l[0].Cliente });
+  });
+}
+
+// ---------- scrivi o parla: l'IA compila il modulo, si salva solo dopo il tocco ----------
+let bozza = '', registratore = null, capendo = false;
+function contesto() {
+  const oggi = isoOggi(), r = (t, l) => l.length ? t + '\n' + l.join('\n') + '\n' : '';
+  const nomi = [...new Set([...S.pratiche.map(p => p.cliente), ...S.magazzino.map(m => m.Cliente), ...S.contatti.map(c => c.nome)].filter(Boolean))];
+  return ('Collaboratori: ' + S.persone.join(', ') + '\n'
+    + r('AGENDA prossimi 14 giorni', eventiDi(oggi, piu(oggi, 14)).map(e => `${dataDi(e.inizio)} ${ora(e.inizio)} ${e.titolo} (${e.chi.join(', ')})`))
+    + r('MAGAZZINO non consegnato', merceAperta().map(m => [m.Cliente, m.Fornitore, m.Ambiente, m.NColli && m.NColli + ' colli', m.Ubicazione].filter(Boolean).join(' | ')))
+    + r('PRATICHE APERTE', S.pratiche.filter(p => p.fase !== 'chiuso').map(p => [p.cliente, p.titolo, p.fase, p.prossima, p.chi, p.entro].join(' | ')))
+    + r('ORDINI APERTI', S.ordini.filter(ordineAperto).map(o => [o.cliente, o.fornitore, o.descrizione, o.stato, o.entro].join(' | ')))
+    + r('ASSISTENZE APERTE', S.assistenze.filter(a => a.stato !== 'risolta').map(a => [a.cliente, a.descrizione, a.stato].join(' | ')))
+    + 'FORNITORI: ' + S.fornitori.map(f => f.nome).join(', ') + '\nCLIENTI: ' + nomi.join(', ')).slice(0, 14000);
+}
+const attesa = t => { const b = $('#parla'); if (!b) return; b.classList.toggle('attesa', !!t); $('#frase').placeholder = t || 'Scrivi o detta cosa fare…'; };
+async function capisci(dati) {
+  if (capendo) return;
+  capendo = true; attesa('Sto capendo…');
+  try {
+    const j = await chiama('capisci', { ...dati, contesto: contesto() });
+    if (!j.ok) return avvisa(j.errore || 'Non ho capito', true);
+    if (aperto() && sporco) return avvisa('Ho capito, ma stai già compilando un modulo: salva e riprova.', true);
+    bozza = ''; if ($('#frase')) $('#frase').value = '';
+    proponi(j);
+  } catch (e) { if (e.message !== 'accesso') avvisa(navigator.onLine ? 'Non riesco a capire adesso: riprova.' : 'Serve il segnale per scrivi o parla. Usa i pulsanti.', true); }
+  finally { capendo = false; attesa(''); }
+}
+function proponi({ azione, campi: c, testo, risposta }) {
+  const uguale = (lista, v) => lista.find(x => norm(x) === norm(v)) || '';
+  const persona = uguale(S.persone, c.chi);
+  if (azione !== 'risposta') nota = `Ho capito: «${testo}». Controlla e conferma.`;
+  if (azione === 'appuntamento') return appuntamento(null, { ...c, chi: persona });
+  if (azione === 'assistenza') {
+    const aperte = S.pratiche.filter(p => p.fase !== 'chiuso' && norm(p.cliente) === norm(c.cliente));
+    return nuovaAssistenza({ cliente: c.cliente, descrizione: c.descrizione, fornitore: c.fornitore, praticaId: aperte.length === 1 ? aperte[0].id : '' });
+  }
+  if (azione === 'arrivo') return arrivo(c);
+  if (azione === 'consegna') { const l = merceAperta().filter(r => c.cliente && (citato(r.Cliente, c.cliente) || citato(c.cliente, r.Cliente))); if (!l.length) nota = ''; return scegliConsegna('Consegnato: ' + (c.cliente || ''), l); }
+  if (azione === 'pratica') {
+    const aperte = S.pratiche.filter(p => p.fase !== 'chiuso' && norm(p.cliente) === norm(c.cliente));
+    if (aperte.length === 1) { const p = aperte[0]; return pratica({ ...p, prossima: c.prossima || c.titolo || p.prossima, entro: c.entro || p.entro, chi: persona || p.chi }, 'Aggiorno la pratica che c’è già.'); }
+    return pratica({ cliente: c.cliente, titolo: c.titolo, fase: uguale(FASI, c.fase) || 'appuntamento', prossima: c.prossima, chi: persona, entro: c.entro, telefono: c.telefono, indirizzo: c.indirizzo, note: c.note });
+  }
+  if (azione === 'ordine') return ordine({ cliente: c.cliente, fornitore: c.fornitore, descrizione: c.descrizione, stato: uguale(['da ordinare', 'ordinato'], c.stato), entro: c.entro });
+  if (azione === 'intermittente') return chiamataInt(c);
+  apri('Risposta', `<p><small>«${esc(testo)}»</small></p><p style="white-space:pre-wrap">${esc(risposta || 'Non ho una risposta.')}</p>`);
+}
+function fermaRegistrazione() { if (registratore && registratore.state === 'recording') registratore.stop(); }
+async function microfono() {
+  if (registratore) return fermaRegistrazione();
+  if (!navigator.mediaDevices || !window.MediaRecorder) return avvisa('Questo dispositivo non permette di registrare: scrivi la frase.', true);
+  let flusso;
+  try { flusso = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { return avvisa('Non ho il permesso di usare il microfono.', true); }
+  const pezzi = [], rec = new MediaRecorder(flusso);
+  registratore = rec;
+  const limite = setTimeout(fermaRegistrazione, 60000);
+  rec.ondataavailable = ev => ev.data.size && pezzi.push(ev.data);
+  rec.onstop = async () => {
+    clearTimeout(limite); flusso.getTracks().forEach(t => t.stop()); registratore = null;
+    if ($('#mic')) { $('#mic').classList.remove('registra'); $('#mic').textContent = '🎤'; }
+    attesa('');
+    const blob = new Blob(pezzi, { type: rec.mimeType || 'audio/webm' });
+    if (blob.size < 1500) return avvisa('Registrazione troppo breve.', true);
+    const dati = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.readAsDataURL(blob); });
+    capisci({ audio: { dati, tipo: blob.type } });
+  };
+  rec.start();
+  segnaRegistra();
+}
+function segnaRegistra() { const m = $('#mic'); if (m) { m.classList.add('registra'); m.textContent = '⏹'; attesa('Sto ascoltando… tocca ⏹ quando hai finito'); } }
+function collegaParla() {
+  $('#mic').onclick = microfono;
+  $('#frase').oninput = () => bozza = $('#frase').value;
+  $('#parla').onsubmit = ev => { ev.preventDefault(); const t = $('#frase').value.trim(); if (t) capisci({ testo: t }); };
+  if (registratore) segnaRegistra();
+  if (capendo) attesa('Sto capendo…');
 }
 
 // ---------- tocchi ----------
@@ -409,14 +627,16 @@ const AZIONI = {
   tutto: () => { tutto = !tutto; disegna(); },
   filtro: id => { filtro = id; disegna(); },
   fase: id => { vista = 'pratiche'; filtro = id; disegna(); },
-  chiudi,
+  chiudi: richiudi,
+  coda: mostraCoda,
   aggiorna: async () => { await aggiorna(); avvisa(offline ? 'Senza segnale' : 'Dati aggiornati', offline); },
-  esci: async () => { if (!confirm('Esco da questo dispositivo?')) return; try { await chiama('esci'); } catch (e) {} await coda.svuota(); esciLocale(); },
-  nuovo: () => apri('Nuovo', `<div class="fine" style="flex-direction:column">${[['nuova-pratica', 'Pratica'], ['nuovo-appuntamento', 'Appuntamento'], ['nuova-assistenza', 'Assistenza'], ['arrivo', 'Arrivo merce'], ['nuovo-ordine', 'Ordine'], ...(puo('preventivi') ? [['nuovo-preventivo', 'Preventivo']] : [])].map(v => `<button data-a="${v[0]}">${v[1]}</button>`).join('')}</div>`),
-  intermittente: () => apri('Intermittenti', '<p>Questa sezione arriva nel prossimo passo. Per ora usa il bot Telegram come sempre.</p>'),
+  esci: async () => { await contaCoda(); if (!confirm(inCoda ? `Ci sono ${inCoda} assistenze non ancora spedite: uscendo le perdi. Esco lo stesso?` : 'Esco da questo dispositivo?')) return; try { await chiama('esci'); } catch (e) {} await coda.svuota(); esciLocale(); },
+  nuovo: () => apri('Nuovo', `<div class="fine" style="flex-direction:column">${[['nuova-pratica', 'Pratica'], ['nuovo-appuntamento', 'Appuntamento'], ['nuova-assistenza', 'Assistenza'], ['arrivo', 'Arrivo merce'], ['nuovo-ordine', 'Ordine'], ...(puo('intermittenti') ? [['intermittente', 'Chiamata intermittente']] : []), ...(puo('preventivi') ? [['nuovo-preventivo', 'Preventivo']] : [])].map(v => `<button data-a="${v[0]}">${v[1]}</button>`).join('')}</div>`),
+  intermittente: () => chiamataInt(),
+  'int-annulla': async id => { const c = S.intermittenti.chiamate.find(x => x.id === id); if (confirm(`Annullo la chiamata di ${c.lavoratore} del ${giorno(c.dal)}?`)) await fai('int_annulla', { id }, 'Chiamata annullata'); },
   'nuova-pratica': () => pratica(),
   'apri-pratica': id => pratica(trova('pratiche', id)),
-  'pratica-fatto': id => { const p = trova('pratiche', id); pratica(p, `Fatto: ${p.prossima}. Qual è il passo successivo?`); },
+  'pratica-fatto': id => { const p = trova('pratiche', id); pratica({ ...p, prossima: '', entro: '' }, `Fatto: ${p.prossima}. Qual è il passo successivo?`); },
   'nuova-assistenza': id => { const p = id ? trova('pratiche', id) : null; nuovaAssistenza(p ? { cliente: p.cliente, praticaId: p.id } : {}); },
   'apri-assistenza': id => assistenza(trova('assistenze', id)),
   'ass-invia': id => assistenza(trova('assistenze', id)),
@@ -430,17 +650,12 @@ const AZIONI = {
   'apri-preventivo': id => preventivo(trova('preventivi', id)),
   preventivo: id => preventivo(trova('preventivi', id)),
   arrivo: () => arrivo(),
-  'nuovo-appuntamento': appuntamento,
+  'nuovo-appuntamento': () => appuntamento(),
+  'apri-merce': id => { if (puo('modifica')) merce(S.magazzino.find(r => String(r.riga) === id)); },
   'apri-utente': id => utente(S.utenti.find(u => u.email === id)),
-  'apri-evento': id => { const e = S.agenda.find(x => x.id === id); apri(e.titolo, `<p>${esc(giorno(dataDi(e.inizio)))} ${esc(ora(e.inizio))}${e.fine ? ' – ' + esc(ora(e.fine)) : ''}<br>${esc(e.chi.join(', '))}<br>${esc(e.luogo)}</p><p style="white-space:pre-wrap">${esc(e.descrizione.replace(/<[^>]+>/g, ' '))}</p>`); },
+  'apri-evento': id => evento(S.agenda.find(x => x.id === id)),
   consegnato: id => consegna([S.magazzino.find(r => String(r.riga) === id)]),
-  'consegna-evento': id => {
-    const e = S.agenda.find(x => x.id === id), l = merceDi(e);
-    apri('Consegnato: ' + e.titolo, `<p>Togli la spunta a quello che non è stato consegnato.</p>${l.map(r => `<label class="spunta"><input type="checkbox" value="${r.riga}" checked>${esc([r.Cliente, r.Ambiente, r.Fornitore, r.NColli && r.NColli + ' colli'].filter(Boolean).join(' · '))}</label>`).join('')}<div class="fine"><button id="manca">Manca qualcosa</button><button class="primo" id="okcons">Consegnato</button></div>`, f => {
-      f.querySelector('#okcons').onclick = async () => { const s = [...f.querySelectorAll('input:checked')].map(i => l.find(r => String(r.riga) === i.value)); if (s.length && await consegna(s)) chiudi(); };
-      f.querySelector('#manca').onclick = () => nuovaAssistenza({ cliente: l[0].Cliente });
-    });
-  },
+  'consegna-evento': id => { const e = S.agenda.find(x => x.id === id); scegliConsegna('Consegnato: ' + e.titolo, merceDi(e)); },
   manca: id => { const r = S.magazzino.find(x => String(x.riga) === id); nuovaAssistenza({ cliente: r.Cliente, fornitore: r.Fornitore, descrizione: [r.Ambiente, r.Descrizione].filter(Boolean).join(' ') + ': ' }); },
   rimanda: (id, el) => chiediData('Rimanda a quando?', d => fai('rimanda', { tipo: el.dataset.tipo, id, entro: d }, 'Rimandato a ' + giorno(d))),
   chiama: id => location.href = 'tel:' + id.replace(/[^+\d]/g, ''),
@@ -449,14 +664,17 @@ const AZIONI = {
 };
 document.addEventListener('click', ev => {
   const el = ev.target.closest('[data-a]');
-  if (el) AZIONI[el.dataset.a](el.dataset.id, el);
+  if (!el || !AZIONI[el.dataset.a]) return;
+  // da una finestra con modifiche non salvate se ne apre un'altra: prima chiedo
+  if (el.closest('#foglio') && /^(nuov|apri|arrivo)/.test(el.dataset.a) && !lascia()) return;
+  AZIONI[el.dataset.a](el.dataset.id, el);
 });
-document.addEventListener('keydown', ev => { if (ev.key === 'Escape') chiudi(); });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && aperto()) richiudi(); });
 addEventListener('online', () => { spedisciCoda(); aggiorna(); });
 addEventListener('offline', () => { offline = true; if (S) disegna(); });
 // quando si riapre l'app: aggiorno, ma non più di una volta ogni 5 minuti (le esecuzioni n8n sono contate)
 let ultimo = Date.now();
-document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - ultimo > 300000 && $('#foglio').hidden) { ultimo = Date.now(); spedisciCoda(); aggiorna(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - ultimo > 300000 && $('#foglio').hidden && !registratore && !capendo) { ultimo = Date.now(); spedisciCoda(); aggiorna(); } });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 disegna();

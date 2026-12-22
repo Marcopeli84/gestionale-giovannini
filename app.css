@@ -20,6 +20,12 @@ main{padding:14px 14px 96px;max-width:1150px;margin:0 auto}
 .giu{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--carta);border-top:1px solid var(--linea);padding-bottom:env(safe-area-inset-bottom);z-index:5}
 .giu button{flex:1;border:0;border-radius:0;background:none;font-size:12px;color:var(--tenue);min-height:58px;padding:4px}
 .giu button.su{color:var(--verde);font-weight:700;box-shadow:inset 0 3px var(--verde)}
+.parla{display:flex;gap:6px;margin-bottom:12px}
+.parla input{flex:1;min-width:0}
+.parla button{flex:none;min-width:46px;padding:8px}
+.parla button.registra{background:var(--rosso);border-color:var(--rosso);color:#fff}
+.parla.attesa input{border-color:var(--legno);background:var(--ambraBg)}
+.banda[data-a]{cursor:pointer}
 .rapide{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
 .rapide button{min-height:64px;font-weight:600;border-radius:14px}
 .conta{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
