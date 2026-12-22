@@ -426,13 +426,24 @@ function assistenza(a) {
     };
     const form = f.querySelector('form');
     if (form) {
+      // prima di inviare rileggo dal server: può essere già partita da un altro dispositivo
+      const controlla = async () => {
+        try {
+          const j = await chiama('dati');
+          if (!j.ok) return;
+          ultimo = Date.now(); ricevi(j);
+          const n = trova('assistenze', a.id);
+          if (n && n.stato !== 'da inviare' && form.isConnected) { assistenza(n); avvisa('Questa richiesta è già stata inviata', true); }
+        } catch (e) {}
+      };
+      controlla();
       form.elements.fornitore.onchange = () => { const x = S.fornitori.find(y => norm(y.nome) === norm(form.elements.fornitore.value)); if (x && x.email) form.elements.email.value = x.email; };
       form.onsubmit = async ev => {
         ev.preventDefault();
         const d = Object.fromEntries(new FormData(form));
         if (!confirm(`Invio la mail a ${d.email}?`)) return;
         const b = form.querySelector('.primo'); b.disabled = true;
-        if (await fai('assistenza_invia', { id: a.id, ...d }, 'Mail inviata a ' + d.email)) chiudi(); else b.disabled = false;
+        if (await fai('assistenza_invia', { id: a.id, ...d }, 'Mail inviata a ' + d.email)) chiudi(); else { b.disabled = false; controlla(); }
       };
     }
   });
@@ -672,9 +683,14 @@ document.addEventListener('click', ev => {
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && aperto()) richiudi(); });
 addEventListener('online', () => { spedisciCoda(); aggiorna(); });
 addEventListener('offline', () => { offline = true; if (S) disegna(); });
-// quando si riapre l'app: aggiorno, ma non più di una volta ogni 5 minuti (le esecuzioni n8n sono contate)
+// quando si torna sulla pagina rileggo i dati, ma non più di una volta ogni 2 minuti (le esecuzioni n8n sono contate)
 let ultimo = Date.now();
-document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - ultimo > 300000 && $('#foglio').hidden && !registratore && !capendo) { ultimo = Date.now(); spedisciCoda(); aggiorna(); } });
+function rileggi() {
+  if (document.hidden || Date.now() - ultimo < 120000 || !$('#foglio').hidden || registratore || capendo || occupato) return;
+  ultimo = Date.now(); spedisciCoda(); aggiorna();
+}
+document.addEventListener('visibilitychange', rileggi);
+addEventListener('focus', rileggi);   // sul PC si passa da una finestra all'altra senza nascondere la pagina
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 disegna();

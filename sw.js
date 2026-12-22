@@ -1,5 +1,5 @@
 // Tiene in memoria i file della pagina, così si apre anche senza segnale. I dati non passano da qui.
-const V = 'gestionale-v2';
+const V = 'gestionale-v3';
 const FILE = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icona-192.png', 'icona-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILE)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
