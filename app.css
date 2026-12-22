@@ -81,3 +81,5 @@ main{padding:14px 14px 96px;max-width:1150px;margin:0 auto}
   #avviso{bottom:20px}
 }
 @media (pointer:coarse){button{min-height:46px}}
+
+.tasto{flex:1;display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--linea);border-radius:10px;background:#fff;text-decoration:none;font-weight:600}

@@ -249,7 +249,9 @@ const VISTE = {
     }).join('') + (S.assistenze.length ? '' : blocco('Assistenze', [], 'Nessuna assistenza.'));
   },
   preventivi() {
-    return testa('Preventivi', 'nuovo-preventivo', '+ Preventivo') + ['da inviare', 'inviato', 'accettato', 'rifiutato'].map(st => blocco(st, S.preventivi.filter(q => q.stato === st).map(q => `<div class="riga"><div class="corpo" data-a="apri-preventivo" data-id="${esc(q.id)}"><b>${esc(q.cliente)}</b> ${esc(q.titolo)}<small>${esc([q.importo && '€ ' + q.importo, q.entro && giorno(q.entro), q.pdf && 'PDF allegato'].filter(Boolean).join(' · '))}</small></div></div>`), 'Nessuno.')).join('');
+    const st = filtro || 'da inviare', n = v => S.preventivi.filter(q => q.stato === v).length || '';
+    return testa('Preventivi', 'nuovo-preventivo', '+ Preventivo') + barra()
+      + `<div class="filtri">${[['da inviare', 'Da inviare'], ['inviato', 'Inviati'], ['accettato', 'Accettati'], ['rifiutato', 'Rifiutati']].map(([v, t]) => `<button data-a="filtro" data-id="${v}" class="${st === v ? 'su' : ''}">${t} ${n(v)}</button>`).join('')}</div><div id="lista">${LISTE.preventivi()}</div>`;
   },
   contatti() { return `<div class="testa"><h1>Contatti</h1></div>` + barra() + `<div id="lista">${LISTE.contatti()}</div>`; },
   altro() {
@@ -259,6 +261,16 @@ const VISTE = {
   },
 };
 const LISTE = {
+  preventivi() {
+    const q = norm(cerca), st = filtro || 'da inviare';
+    // con la ricerca si guarda in tutti gli stati
+    const l = S.preventivi.filter(p => (q ? !['sostituito', 'archiviato'].includes(p.stato) && norm([p.cliente, p.titolo, p.nomeFile].join(' ')).includes(q) : p.stato === st))
+      .sort((a, b) => (b.creata || '').localeCompare(a.creata || ''));
+    const tasti = p => !puo('modifica') ? '' : p.stato === 'da inviare' && p.pdf && puo('invio') ? `<button class="primo" data-a="prev-invia" data-id="${esc(p.id)}">Invia</button>`
+      : p.stato === 'inviato' ? `<button data-a="prev-accettato" data-id="${esc(p.id)}">Accettato</button><button data-a="prev-rifiutato" data-id="${esc(p.id)}">Rifiutato</button>` : '';
+    return blocco(q ? 'Trovati' : st, l.map(p => `<div class="riga"><div class="corpo" data-a="apri-preventivo" data-id="${esc(p.id)}">${q ? `<span class="tag">${esc(p.stato)}</span>` : ''}${p.stato === 'da inviare' && !p.pdf ? '<span class="tag ambra">manca il PDF</span>' : ''}<b>${esc(p.cliente)}</b> ${esc(p.titolo)}<small>${esc([p.nomeFile, p.importo && '€ ' + p.importo, p.inviato ? 'inviato ' + giorno(p.inviato) : p.creata && giorno(p.creata)].filter(Boolean).join(' · '))}</small></div><div class="azioni">${tasti(p)}</div></div>`),
+      st === 'da inviare' && !q ? 'Nessuno. I file nuovi salvati in LAVORO\\PREVENTIVI compaiono qui.' : 'Nessuno.');
+  },
   pratiche() {
     const q = norm(cerca);
     const lista = S.pratiche.filter(p => (filtro ? p.fase === filtro : p.fase !== 'chiuso') && norm(p.cliente + ' ' + p.titolo).includes(q));
@@ -364,7 +376,7 @@ function pratica(p = {}, avviso) {
   const colle = nuovo ? '' : [
     ...S.ordini.filter(o => o.praticaId === p.id).map(o => `<div class="riga"><div class="corpo" data-a="apri-ordine" data-id="${esc(o.id)}"><span class="tag">ordine ${esc(o.stato)}</span>${esc(o.fornitore)} ${esc(o.descrizione)}</div></div>`),
     ...S.assistenze.filter(a => a.praticaId === p.id).map(a => `<div class="riga"><div class="corpo" data-a="apri-assistenza" data-id="${esc(a.id)}"><span class="tag ambra">assistenza ${esc(a.stato)}</span>${esc(a.descrizione)}</div></div>`),
-    ...S.preventivi.filter(q => q.praticaId === p.id).map(q => `<div class="riga"><div class="corpo" data-a="apri-preventivo" data-id="${esc(q.id)}"><span class="tag">preventivo ${esc(q.stato)}</span>${esc(q.titolo)}</div></div>`),
+    ...S.preventivi.filter(q => q.praticaId === p.id && !['sostituito', 'archiviato'].includes(q.stato)).map(q => `<div class="riga"><div class="corpo" data-a="apri-preventivo" data-id="${esc(q.id)}"><span class="tag">preventivo ${esc(q.stato)}</span>${esc(q.titolo)}</div></div>`),
   ].join('') + `<div class="fine"><button type="button" data-a="nuovo-ordine" data-id="${esc(p.id)}">+ Ordine</button><button type="button" data-a="nuova-assistenza" data-id="${esc(p.id)}">+ Assistenza</button>${puo('preventivi') ? `<button type="button" data-a="nuovo-preventivo" data-id="${esc(p.id)}">+ Preventivo</button>` : ''}</div>`;
   modulo(nuovo ? 'Nuova pratica' : p.cliente, (avviso ? `<div class="banda">${esc(avviso)}</div>` : '') + campoCliente(p.cliente) + campo('titolo', 'Lavoro (es. cucina)', p.titolo)
     + `<div class="due"><div>${scelta('fase', 'Fase', FASI, p.fase || 'appuntamento')}</div><div>${scelta('chi', 'Chi fa la prossima azione', S.persone, p.chi || S.utente.nome)}</div></div>`
@@ -454,6 +466,114 @@ function ordine(o = {}) {
   modulo(o.id ? 'Ordine' : 'Nuovo ordine', campoCliente(o.cliente || p.cliente) + campo('fornitore', 'Fornitore', o.fornitore, 'required list="forn"') + `<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>`
     + area('descrizione', 'Cosa', o.descrizione) + `<div class="due"><div>${scelta('stato', 'Stato', ['da ordinare', 'ordinato', 'arrivato', 'annullato'], o.stato || 'da ordinare')}</div><div>${campo('entro', 'Da fare / atteso entro', o.entro || isoOggi(), 'type="date" required')}</div></div>` + scelta('chi', 'Chi se ne occupa', S.persone, o.chi || S.utente.nome),
     'Salva', d => fai('ordine_salva', { ordine: { id: o.id, nid, praticaId: o.praticaId || '', ...d } }, 'Ordine salvato'));
+}
+// ---------- preventivi ----------
+async function statoPreventivo(id, stato, messaggio) {
+  return fai('preventivo_salva', { preventivo: { id, stato } }, messaggio);
+}
+// contatti che possono essere lo stesso cliente del file (spesso c'è solo il cognome)
+function contattiSimili(nome) {
+  const uguali = S.contatti.filter(c => norm(c.nome) === norm(nome));
+  if (uguali.length) return uguali;
+  const parole = norm(nome).split(' ').filter(x => x.length > 2);
+  return S.contatti.filter(c => { const p = norm(c.nome).split(' '); return parole.some(x => p.includes(x)); });
+}
+async function filePdf(q) {
+  const j = await chiama('foto', { id: q.id });
+  if (!j.ok || !j.file.length) throw new Error('niente file');
+  const byte = Uint8Array.from(atob(j.file[0].dati), c => c.charCodeAt(0));
+  return new File([byte], (q.nomeFile || 'Preventivo ' + q.cliente) + '.pdf', { type: 'application/pdf' });
+}
+function collegaPdf(bottone, q) {
+  bottone.onclick = async () => {
+    bottone.disabled = true; bottone.textContent = 'Scarico il PDF…';
+    let file;
+    try { file = await filePdf(q); } catch (e) { bottone.disabled = false; bottone.textContent = 'Riprova il PDF'; return avvisa('Non riesco a scaricare il PDF', true); }
+    const riga = document.createElement('div'); riga.className = 'fine';
+    riga.innerHTML = `<a class="tasto" href="${URL.createObjectURL(file)}" download="${esc(file.name)}">Apri il PDF</a>`;
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      const c = document.createElement('button'); c.type = 'button'; c.className = 'primo'; c.textContent = 'Condividi (WhatsApp…)';
+      c.onclick = async () => {
+        try { await navigator.share({ files: [file] }); } catch (e) { return; }
+        if (q.stato === 'da inviare' && puo('modifica') && confirm('Lo segno come inviato?') && await statoPreventivo(q.id, 'inviato', 'Segnato come inviato')) chiudi();
+      };
+      riga.prepend(c);
+    }
+    bottone.replaceWith(riga);
+  };
+}
+function schedaPreventivo(q) {
+  if (!q) return;
+  const vecchi = [], raccogli = id => S.preventivi.filter(x => x.sostituitoDa === id).forEach(x => { vecchi.push(x); raccogli(x.id); });
+  raccogli(q.id);
+  const t = (id, testo, primo) => `<button type="button" id="${id}" class="${primo ? 'primo' : ''}">${testo}</button>`;
+  const modifica = puo('modifica') && q.stato !== 'sostituito';
+  let azioni = '';
+  if (modifica && q.stato === 'da inviare') azioni = (q.pdf && puo('invio') ? t('pinvia', 'Invia per mail', true) : '') + t('pinviato', 'Segna inviato');
+  else if (modifica && q.stato === 'inviato') azioni = t('paccettato', 'Accettato', true) + t('prifiutato', 'Rifiutato') + t('pdainviare', 'Da rimandare');
+  else if (modifica) azioni = t('pinviato', 'Torna a “inviato”');
+  apri(q.cliente, `<p><span class="tag ${q.stato === 'accettato' ? 'ok' : q.stato === 'da inviare' ? 'ambra' : ''}">${esc(q.stato)}</span>${esc([q.titolo, q.importo && '€ ' + q.importo].filter(Boolean).join(' · '))}<br><small>${esc([q.nomeFile, q.creata && 'del ' + giorno(q.creata), q.inviato && `inviato ${giorno(q.inviato)}${q.mail ? ' a ' + q.mail : ''}`].filter(Boolean).join(' · '))}</small></p>`
+    + (!q.pdf && q.stato === 'da inviare' ? '<div class="banda">Manca il PDF: salvalo con lo stesso nome nella cartella PREVENTIVI, poi tocca “Aggiorna i dati”.</div>' : '')
+    + (azioni ? `<div class="fine">${azioni}</div>` : '')
+    + (q.pdf ? `<div class="fine">${t('ppdf', 'PDF / WhatsApp')}</div>` : '')
+    + (modifica ? `<div class="fine">${t('psost', 'Sostituisce un altro preventivo')}</div><div class="fine">${t('pmod', 'Modifica')}${t('ptogli', 'Togli dall’elenco')}</div>` : '')
+    + (vecchi.length ? '<h2>Versioni sostituite</h2>' + vecchi.map(v => `<div class="riga"><div class="corpo" data-a="apri-preventivo" data-id="${esc(v.id)}">${esc(v.nomeFile || v.titolo || v.cliente)}<small>${esc([v.creata && giorno(v.creata), v.importo && '€ ' + v.importo, v.inviato && 'inviato ' + giorno(v.inviato)].filter(Boolean).join(' · '))}</small></div></div>`).join('') : ''), f => {
+    const su = (id, fn) => { const b = f.querySelector('#' + id); if (b) b.onclick = fn; };
+    const stato = (id, st, msg) => su(id, async () => { if (await statoPreventivo(q.id, st, msg)) chiudi(); });
+    stato('pinviato', 'inviato', 'Segnato come inviato'); stato('paccettato', 'accettato', 'Accettato'); stato('prifiutato', 'rifiutato', 'Rifiutato'); stato('pdainviare', 'da inviare', 'Rimesso tra quelli da inviare');
+    su('pinvia', () => inviaPreventivo(q));
+    su('pmod', () => preventivo(q));
+    su('psost', () => sostituisci(q));
+    su('ptogli', async () => { if (confirm('Lo tolgo dall’elenco? Il file su Drive resta.') && await statoPreventivo(q.id, 'archiviato', 'Tolto dall’elenco')) chiudi(); });
+    const pdf = f.querySelector('#ppdf'); if (pdf) collegaPdf(pdf, q);
+  });
+}
+function sostituisci(q) {
+  const simile = p => norm(p.cliente).split(' ').some(x => x.length > 2 && norm(q.cliente).split(' ').includes(x));
+  const altri = S.preventivi.filter(p => p.id !== q.id && !['sostituito', 'archiviato'].includes(p.stato))
+    .sort((a, b) => simile(b) - simile(a) || (b.creata || '').localeCompare(a.creata || ''));
+  apri('Quale sostituisce?', `<p><small>${esc(q.nomeFile || q.cliente)} prende il posto di quello che scegli e torna “da inviare”.</small></p>`
+    + (altri.map(p => `<div class="riga"><div class="corpo" data-v="${esc(p.id)}"><span class="tag">${esc(p.stato)}</span><b>${esc(p.cliente)}</b><small>${esc([p.nomeFile || p.titolo, p.creata && giorno(p.creata)].filter(Boolean).join(' · '))}</small></div></div>`).join('') || '<p>Non ci sono altri preventivi in elenco.</p>'), f => {
+    f.querySelectorAll('[data-v]').forEach(el => el.onclick = async () => {
+      const v = altri.find(p => p.id === el.dataset.v);
+      if (confirm(`Sostituisco “${v.nomeFile || v.cliente}”?`) && await fai('preventivo_sostituisce', { id: q.id, vecchio: v.id }, 'Sostituito')) chiudi();
+    });
+  });
+}
+function inviaPreventivo(q) {
+  if (!q || !q.pdf) return schedaPreventivo(q);
+  const simili = contattiSimili(q.cliente), nuovo = `Nuovo contatto: ${q.cliente}`;
+  const primo = simili.length === 1 ? simili[0] : null;
+  const nomi = [...new Set([...simili.map(c => c.nome), ...S.contatti.map(c => c.nome).sort((a, b) => a.localeCompare(b))])];
+  const testo = `Buongiorno,\n\nin allegato il preventivo.\nRestiamo a disposizione per qualsiasi chiarimento.\n\nCordiali saluti\n${S.utente.nome}\nGiovannini Arredamenti\nTangenziale Sud 50, Vercelli - Tel. 0161 392726`;
+  apri('Invia preventivo', `<form><p><small>Allegato: ${esc((q.nomeFile || q.cliente) + '.pdf')}</small></p>`
+    + `<label for="c-contatto">Contatto in rubrica</label><select id="c-contatto" name="contatto"><option value="">${esc(nuovo)}</option>${nomi.map(n => `<option value="${esc(n)}" ${primo && primo.nome === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
+    + campo('email', 'Mail del cliente', q.mail || (primo && primo.mail) || '', 'type="email" required autocomplete="off"')
+    + campo('oggetto', 'Oggetto', 'Preventivo Giovannini Arredamenti', 'required') + area('testo', 'Testo', testo, 'required rows="9"')
+    + '<div class="fine"><button class="primo">Invia</button></div></form>', f => {
+    const form = f.querySelector('form'), el = form.elements;
+    el.contatto.onchange = () => { const c = S.contatti.find(x => x.nome === el.contatto.value); if (c && c.mail) el.email.value = c.mail; };
+    // prima di inviare rileggo dal server: può essere già partito da un altro dispositivo
+    const controlla = async () => {
+      try {
+        const j = await chiama('dati');
+        if (!j.ok) return;
+        ultimo = Date.now(); ricevi(j);
+        const n = trova('preventivi', q.id);
+        if (n && n.stato !== 'da inviare' && form.isConnected) { schedaPreventivo(n); avvisa('Questo preventivo non è più da inviare', true); }
+      } catch (e) {}
+    };
+    controlla();
+    form.onsubmit = async ev => {
+      ev.preventDefault();
+      const d = Object.fromEntries(new FormData(form));
+      if (!confirm(`Invio il preventivo a ${d.email}?`)) return;
+      const c = S.contatti.find(x => x.nome === d.contatto);
+      if (!c || norm(c.mail) !== norm(d.email)) d.rubrica = confirm(c ? `Salvo questa mail nel contatto ${c.nome}?` : `Salvo ${q.cliente} in rubrica con questa mail?`);
+      const b = form.querySelector('.primo'); b.disabled = true;
+      if (await fai('preventivo_invia', { id: q.id, ...d }, 'Preventivo inviato a ' + d.email)) chiudi(); else { b.disabled = false; controlla(); }
+    };
+  });
 }
 function preventivo(q = {}) {
   const nid = q.id ? undefined : nuovoNid('Q');
@@ -658,8 +778,11 @@ const AZIONI = {
   'ord-ordinato': id => ordine({ ...trova('ordini', id), stato: 'ordinato', entro: piu(isoOggi(), 14) }),
   'ord-arrivato': id => arrivo(trova('ordini', id)),
   'nuovo-preventivo': id => preventivo({ praticaId: id || '' }),
-  'apri-preventivo': id => preventivo(trova('preventivi', id)),
-  preventivo: id => preventivo(trova('preventivi', id)),
+  'apri-preventivo': id => schedaPreventivo(trova('preventivi', id)),
+  preventivo: id => schedaPreventivo(trova('preventivi', id)),
+  'prev-invia': id => inviaPreventivo(trova('preventivi', id)),
+  'prev-accettato': id => statoPreventivo(id, 'accettato', 'Accettato'),
+  'prev-rifiutato': id => { if (confirm('Segno come rifiutato?')) statoPreventivo(id, 'rifiutato', 'Rifiutato'); },
   arrivo: () => arrivo(),
   'nuovo-appuntamento': () => appuntamento(),
   'apri-merce': id => { if (puo('modifica')) merce(S.magazzino.find(r => String(r.riga) === id)); },
