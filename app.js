@@ -186,12 +186,97 @@ function rigaFare(x) {
   return `<div class="riga ${tardi ? 'tardi' : ''}"><div class="corpo" data-a="apri-${x.tipo}" data-id="${esc(x.id)}">${tardi ? `<span class="tag rosso">${esc(giorno(x.quando))}</span>` : x.quando > oggi ? `<span class="tag">${esc(giorno(x.quando))}</span>` : ''}<b>${esc(x.testo)}</b><small>${esc(x.sotto)}</small></div>
   ${puo('modifica') ? `<div class="azioni">${x.bottone ? `<button class="primo" data-a="${x.bottone[1]}" data-id="${esc(x.id)}">${x.bottone[0]}</button>` : ''}<button class="piatto" data-a="rimanda" data-tipo="${x.tipo}" data-id="${esc(x.id)}">Rimanda</button></div>` : ''}</div>`;
 }
-function rigaEvento(e) {
+function rigaEvento(e, sopra) {
   const oggi = isoOggi(), d = dataDi(e.inizio), merce = d <= oggi && eConsegna(e) ? merceDi(e) : [];
-  return `<div class="riga"><div class="corpo" data-a="apri-evento" data-id="${esc(e.id)}"><span class="tag ${eConsegna(e) ? 'ambra' : ''}">${d !== oggi ? esc(giorno(d)) + ' ' : ''}${esc(ora(e.inizio) || 'tutto il giorno')}</span><b>${esc(e.titolo)}</b><small>${esc([e.chi.join(', '), e.luogo].filter(Boolean).join(' · '))}</small></div>
+  return `<div class="riga"><div class="corpo" data-a="apri-evento" data-id="${esc(e.id)}"><span class="tag ${eConsegna(e) ? 'ambra' : ''}">${d !== (typeof sopra === 'string' ? sopra : oggi) ? esc(giorno(d)) + ' ' : ''}${esc(ora(e.inizio) || 'tutto il giorno')}</span>${e.cal ? `<i class="punto c-${esc(e.cal)}"></i>` : ''}<b>${esc(e.titolo)}</b><small>${esc([e.chi.join(', '), e.luogo].filter(Boolean).join(' · '))}</small></div>
   <div class="azioni">${merce.length && puo('modifica') ? `<button class="primo" data-a="consegna-evento" data-id="${esc(e.id)}">Consegnato</button>` : ''}${e.luogo ? `<button data-a="mappa" data-id="${esc(e.luogo)}">Mappa</button>` : ''}</div></div>`;
 }
 const blocco = (titolo, righe, vuoto, extra = '') => `<section class="scheda"><h2>${titolo}</h2>${righe.join('') || `<div class="vuoto">${vuoto}</div>`}${extra}</section>`;
+
+// ---------- calendario ----------
+const CALENDARI = { negozio: 'Negozio', familywall: 'FamilyWall', personale: 'Mio' };
+let calModo = memoria.leggi('calModo') || 'mese', calData = isoOggi(), calNascosti = memoria.leggi('calNascosti') || [];
+const lunediDi = iso => piu(iso, -((new Date(iso + 'T12:00:00Z').getUTCDay() + 6) % 7));
+const meseAccanto = (iso, n) => { const d = new Date(iso.slice(0, 7) + '-01T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); };
+const dico = (iso, opz) => new Intl.DateTimeFormat('it-IT', { ...opz, timeZone: 'UTC' }).format(new Date(iso + 'T12:00:00Z'));
+// ultimo giorno occupato: per le giornate intere Google indica il giorno dopo
+function fineDi(e) {
+  const a = dataDi(e.inizio);
+  if (!e.fine) return a;
+  const b = e.inizio.length <= 10 ? piu(e.fine, -1) : dataDi(new Date(Date.parse(e.fine) - 1).toISOString());
+  return b > a ? b : a;
+}
+const calVisibili = () => S.agenda.filter(e => !calNascosti.includes(e.cal));
+const delGiorno = (ev, d) => ev.filter(e => dataDi(e.inizio) <= d && fineDi(e) >= d)
+  .sort((a, b) => (a.inizio.length > 10) - (b.inizio.length > 10) || Date.parse(a.inizio) - Date.parse(b.inizio));
+const chip = e => `<button class="voce c-${esc(e.cal)}" data-a="apri-evento" data-id="${esc(e.id)}">${e.inizio.length > 10 ? `<b>${esc(ora(e.inizio))}</b> ` : ''}${esc(e.titolo)}</button>`;
+
+function calMese(ev) {
+  const oggi = isoOggi(), dopo = meseAccanto(calData, 1), giorni = [];
+  for (let g = lunediDi(calData.slice(0, 7) + '-01'); g < dopo || giorni.length % 7; g = piu(g, 1)) giorni.push(g);
+  const cella = d => {
+    const l = delGiorno(ev, d);
+    return `<button class="cella ${d.slice(0, 7) !== calData.slice(0, 7) ? 'fuori' : ''} ${d === oggi ? 'oggi' : ''} ${d === calData ? 'su' : ''}" data-a="cal-giorno" data-id="${d}" aria-label="${esc(giorno(d))}, ${l.length} appuntamenti"><span>${Number(d.slice(8))}</span>${l.slice(0, 3).map(e => `<i class="voce c-${esc(e.cal)}">${esc(e.titolo)}</i>`).join('')}${l.length > 3 ? `<em>+${l.length - 3}</em>` : ''}</button>`;
+  };
+  return `<div class="mese">${['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'].map(x => `<div class="nome">${x}</div>`).join('')}${giorni.map(cella).join('')}</div>`
+    + blocco(esc(giorno(calData)), delGiorno(ev, calData).map(e => rigaEvento(e, calData)), 'Nessun appuntamento.');
+}
+function calSettimana(ev) {
+  const oggi = isoOggi(), da = lunediDi(calData);
+  return `<div class="settimana">${[0, 1, 2, 3, 4, 5, 6].map(i => {
+    const d = piu(da, i);
+    return `<div class="gsett ${d === oggi ? 'oggi' : ''}"><button class="gtesta" data-a="cal-apri" data-id="${d}">${esc(dico(d, { weekday: 'short' }))}<b>${Number(d.slice(8))}</b></button><div>${delGiorno(ev, d).map(chip).join('')}</div></div>`;
+  }).join('')}</div>`;
+}
+function calOre(ev) {
+  const H = 52, minuti = h => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5)), l = delGiorno(ev, calData);
+  const interi = l.filter(e => e.inizio.length <= 10 || dataDi(e.inizio) !== calData || fineDi(e) !== calData);
+  const orari = l.filter(e => !interi.includes(e)).map(e => {
+    const a = minuti(ora(e.inizio)), f = e.fine ? minuti(ora(e.fine)) : a + 60;
+    return { e, a, b: f <= a && e.fine && Date.parse(e.fine) > Date.parse(e.inizio) ? 1440 : Math.max(f, a + 30) };
+  });
+  // gli appuntamenti che si accavallano stanno affiancati
+  let gruppo = [], colonne = [], limite = -1;
+  const chiudiGruppo = () => { gruppo.forEach(x => x.n = colonne.length); gruppo = []; colonne = []; };
+  for (const x of orari) {
+    if (x.a >= limite) chiudiGruppo();
+    let i = colonne.findIndex(f => f <= x.a);
+    if (i < 0) i = colonne.length;
+    colonne[i] = x.b; x.col = i; gruppo.push(x); limite = Math.max(limite, x.b);
+  }
+  chiudiGruppo();
+  const da = Math.min(7, ...orari.map(x => Math.floor(x.a / 60))), a = Math.max(20, ...orari.map(x => Math.ceil(x.b / 60)));
+  const nuovo = puo('modifica') && calData >= isoOggi();
+  const righe = [];
+  for (let h = da; h < a; h++) { const t = String(h).padStart(2, '0') + ':00'; righe.push(`<div class="ora" style="height:${H}px" ${nuovo ? `data-a="cal-ora" data-id="${t}"` : ''}><span>${t}</span></div>`); }
+  return (interi.length ? `<div class="interi">${interi.map(chip).join('')}</div>` : '')
+    + `<div class="giornata">${righe.join('')}<div class="eventi">${orari.map(x => `<button class="voce c-${esc(x.e.cal)}" data-a="apri-evento" data-id="${esc(x.e.id)}" style="top:${(x.a - da * 60) / 60 * H}px;height:${(x.b - x.a) / 60 * H - 2}px;left:${x.col / x.n * 100}%;width:${100 / x.n - 1}%"><span><b>${esc(ora(x.e.inizio))}</b> ${esc(x.e.titolo)}</span></button>`).join('')}</div></div>`;
+}
+function calElenco(ev) {
+  const oggi = isoOggi(), perGiorno = {};
+  for (const e of ev) { const d = dataDi(e.inizio); if (d >= oggi && d <= piu(oggi, 45)) (perGiorno[d] ||= []).push(e); }
+  return Object.keys(perGiorno).sort().map(d => blocco(esc(giorno(d)), perGiorno[d].map(e => rigaEvento(e, d)), '')).join('') || blocco('Prossimi giorni', [], 'Nessun appuntamento.');
+}
+function calTitolo() {
+  if (calModo === 'mese') return dico(calData, { month: 'long', year: 'numeric' });
+  if (calModo === 'giorno') return dico(calData, { weekday: 'long', day: 'numeric', month: 'long' });
+  const a = lunediDi(calData), b = piu(a, 6);
+  return `${dico(a, { day: 'numeric', ...(a.slice(5, 7) === b.slice(5, 7) ? {} : { month: 'short' }) })} – ${dico(b, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+}
+function sposta(n) {
+  if (calModo === 'mese') { calData = meseAccanto(calData, n); if (calData.slice(0, 7) === isoOggi().slice(0, 7)) calData = isoOggi(); }
+  else if (calModo !== 'elenco') calData = piu(calData, n * (calModo === 'settimana' ? 7 : 1));
+  disegna();
+}
+// sul telefono si cambia mese, settimana o giorno anche scorrendo col dito
+let tocco = null;
+document.addEventListener('touchstart', ev => { tocco = ev.target.closest('#calendario') && ev.touches.length === 1 ? [ev.touches[0].clientX, ev.touches[0].clientY] : null; }, { passive: true });
+document.addEventListener('touchend', ev => {
+  if (!tocco) return;
+  const x = ev.changedTouches[0].clientX - tocco[0], y = ev.changedTouches[0].clientY - tocco[1];
+  tocco = null;
+  if (Math.abs(x) > 70 && Math.abs(x) > Math.abs(y) * 2) sposta(x < 0 ? 1 : -1);
+}, { passive: true });
 
 // ---------- viste ----------
 const VISTE = {
@@ -213,17 +298,20 @@ const VISTE = {
     ${puo('modifica') ? `<form class="parla" id="parla"><input id="frase" autocomplete="off" enterkeyhint="send" placeholder="Scrivi o detta cosa fare…" value="${esc(bozza)}"><button type="button" id="mic" aria-label="Detta a voce">🎤</button><button class="primo" aria-label="Invia">➤</button></form>
     <div class="rapide solo-piccolo"><button data-a="nuova-assistenza">📷 Assistenza</button><button data-a="nuovo-appuntamento">📅 Appuntamento</button><button data-a="arrivo">📦 Arrivo merce</button>${puo('intermittenti') ? '<button data-a="intermittente">👷 Intermittente</button>' : '<button data-a="nuova-pratica">📁 Pratica</button>'}</div>` : ''}
     <div class="conta">${conta(nCons, 'consegne 7 gg', 'agenda')}${conta(nAss, 'assistenze', 'assistenze')}${conta(nArr, 'in arrivo', 'magazzino')}${puo('preventivi') ? conta(nPrev, 'preventivi', 'preventivi') : conta(S.pratiche.filter(p => p.fase !== 'chiuso').length, 'pratiche', 'pratiche')}</div>
-    <div class="colonne">${blocco(tutto ? 'Tutte le attività' : 'Da fare oggi', [...fare.filter(x => x.quando < oggi).map(rigaFare), ...ev.map(rigaEvento), ...fare.filter(x => x.quando >= oggi).map(rigaFare)], 'Niente in sospeso.', `<button class="piatto" data-a="tutto">${tutto ? 'Mostra solo oggi' : 'Mostra tutte le attività'}</button>`)}
+    <div class="colonne">${blocco(tutto ? 'Tutte le attività' : 'Da fare oggi', [...fare.filter(x => x.quando < oggi).map(rigaFare), ...ev.map(e => rigaEvento(e)), ...fare.filter(x => x.quando >= oggi).map(rigaFare)], 'Niente in sospeso.', `<button class="piatto" data-a="tutto">${tutto ? 'Mostra solo oggi' : 'Mostra tutte le attività'}</button>`)}
     <div class="solo-grande">${blocco('Da fare in ufficio', ufficio, 'Niente in attesa.')}${blocco('Pratiche', fasi.map(x => `<div class="riga"><div class="corpo" data-a="fase" data-id="${x.f}">${esc(NOMI_FASE[x.f] || x.f)}</div><span class="tag">${x.n}</span></div>`), 'Nessuna pratica aperta.')}</div></div>`;
   },
   pratiche() {
     return testa('Pratiche', 'nuova-pratica', '+ Pratica') + barra() + `<div class="filtri"><button data-a="filtro" data-id="" class="${filtro ? '' : 'su'}">Aperte</button>${FASI.map(f => `<button data-a="filtro" data-id="${f}" class="${filtro === f ? 'su' : ''}">${NOMI_FASE[f] || f}</button>`).join('')}</div><div id="lista">${LISTE.pratiche()}</div>`;
   },
   agenda() {
-    const oggi = isoOggi(), ev = eventiDi(oggi, piu(oggi, 45));
-    const perGiorno = {};
-    for (const e of ev) (perGiorno[dataDi(e.inizio)] ||= []).push(e);
-    return testa('Agenda', 'nuovo-appuntamento', '+ Appuntamento') + (Object.keys(perGiorno).map(d => blocco(esc(giorno(d)), perGiorno[d].map(rigaEvento), '')).join('') || blocco('Prossimi giorni', [], 'Nessun appuntamento.'));
+    const ev = calVisibili(), presenti = Object.keys(CALENDARI).filter(c => S.agenda.some(e => e.cal === c));
+    const mio = (S.calendari || {}).personale;
+    return testa('Agenda', 'nuovo-appuntamento', '+ Appuntamento')
+      + `<div class="modi">${[['giorno', 'Giorno'], ['settimana', 'Settimana'], ['mese', 'Mese'], ['elenco', 'Elenco']].map(([v, t]) => `<button data-a="cal-modo" data-id="${v}" class="${calModo === v ? 'su' : ''}">${t}</button>`).join('')}</div>`
+      + (presenti.length > 1 ? `<div class="filtri">${presenti.map(c => `<button data-a="cal-filtro" data-id="${c}" class="${calNascosti.includes(c) ? 'spento' : ''}" aria-pressed="${!calNascosti.includes(c)}"><i class="punto c-${c}"></i>${CALENDARI[c]}</button>`).join('')}</div>` : '')
+      + (mio && !mio.collegato ? '<div class="banda" data-a="cal-aiuto">Il tuo Google Calendar non è ancora collegato: tocca qui.</div>' : '')
+      + (calModo === 'elenco' ? calElenco(ev) : `<div class="scorri"><button data-a="cal-passo" data-id="-1" aria-label="Indietro">‹</button><button data-a="cal-oggi">Oggi</button><button data-a="cal-passo" data-id="1" aria-label="Avanti">›</button><h2>${esc(calTitolo())}</h2></div><div id="calendario">${calModo === 'mese' ? calMese(ev) : calModo === 'settimana' ? calSettimana(ev) : calOre(ev)}</div>`);
   },
   magazzino() { return testa('Magazzino', 'arrivo', '+ Arrivo merce') + barra() + `<div id="lista">${LISTE.magazzino()}</div>`; },
   intermittenti() {
@@ -256,7 +344,7 @@ const VISTE = {
   contatti() { return `<div class="testa"><h1>Contatti</h1></div>` + barra() + `<div id="lista">${LISTE.contatti()}</div>`; },
   altro() {
     const voce = (t, a) => `<div class="riga"><div class="corpo" data-a="${a[0]}" data-id="${a[1] || ''}"><b>${t}</b></div></div>`;
-    return `<div class="testa"><h1>Altro</h1></div>` + blocco('Sezioni', [voce('Assistenze', ['vai', 'assistenze']), voce('Preventivi', ['vai', 'preventivi']), voce('Contatti', ['vai', 'contatti']), ...(puo('intermittenti') ? [voce('Intermittenti', ['vai', 'intermittenti'])] : []), voce('Aggiorna i dati', ['aggiorna']), voce('Esci da questo dispositivo', ['esci'])], '')
+    return `<div class="testa"><h1>Altro</h1></div>` + blocco('Sezioni', [voce('Assistenze', ['vai', 'assistenze']), voce('Preventivi', ['vai', 'preventivi']), voce('Contatti', ['vai', 'contatti']), ...(puo('intermittenti') ? [voce('Intermittenti', ['vai', 'intermittenti'])] : []), voce('Aggiorna i dati', ['aggiorna']), voce('Calendari', ['cal-aiuto']), voce('Esci da questo dispositivo', ['esci'])], '')
       + (S.utente.admin ? blocco('Utenti', S.utenti.map(u => `<div class="riga"><div class="corpo" data-a="apri-utente" data-id="${esc(u.email)}"><b>${esc(u.nome)}</b> <span class="tag ${u.attivo ? 'ok' : ''}">${u.attivo ? u.ruolo : 'disattivato'}</span><small>${esc(u.email)}</small></div></div>`), '', '<button class="piatto" data-a="apri-utente" data-id="">+ Utente</button>') : '');
   },
 };
@@ -622,6 +710,7 @@ function appuntamento(e, bozzaEv = {}) {
   } : { ...bozzaEv, data: bozzaEv.data || isoOggi(), dalle: bozzaEv.dalle || '09:30', alle: bozzaEv.alle || piuOre(bozzaEv.dalle || '09:30', bozzaEv.dalle ? 1 : 2), chi: bozzaEv.chi || S.utente.nome };
   modulo(e ? 'Modifica appuntamento' : 'Nuovo appuntamento', campo('titolo', 'Titolo (cliente + cosa)', v.titolo, 'required placeholder="es. Rossi sopralluogo"') + campo('data', 'Giorno', v.data, `type="date" required min="${isoOggi()}"`)
     + `<div class="due"><div>${campo('dalle', 'Dalle', v.dalle, 'type="time" required')}</div><div>${campo('alle', 'Alle', v.alle, 'type="time" required')}</div></div>`
+    + (!e && ((S.calendari || {}).personale || {}).scrive ? '<label for="c-cal">Salva in</label><select id="c-cal" name="cal"><option value="negozio">Calendario del negozio</option><option value="personale">Il mio personale (lo vedi solo tu)</option></select>' : '')
     + scelta('chi', 'Chi ci va', ['', ...S.persone], v.chi) + campo('luogo', 'Indirizzo', v.luogo) + area('note', 'Note', v.note),
     e ? 'Salva le modifiche' : 'Metti in calendario', d => {
       if (d.alle <= d.dalle) { avvisa('L’ora di fine è prima dell’inizio', true); return false; }
@@ -631,13 +720,18 @@ function appuntamento(e, bozzaEv = {}) {
     });
 }
 function evento(e) {
-  const nostro = e.cal === 'negozio';
+  const nostro = e.cal === 'negozio' || (e.cal === 'personale' && ((S.calendari || {}).personale || {}).scrive);
   apri(e.titolo, `<p>${esc(giorno(dataDi(e.inizio)))} ${esc(ora(e.inizio))}${e.fine && e.inizio.length > 10 ? ' – ' + esc(ora(e.fine)) : ''}<br>${esc(e.chi.join(', '))}<br>${esc(e.luogo)}</p><p style="white-space:pre-wrap">${esc(e.descrizione.replace(/<[^>]+>/g, ' '))}</p>`
-    + (puo('modifica') ? nostro ? '<div class="fine"><button id="evannulla">Annulla appuntamento</button><button class="primo" id="evmodifica">Modifica</button></div>' : '<p><small>Questo appuntamento viene da FamilyWall: si modifica da lì.</small></p>' : ''), f => {
+    + (puo('modifica') ? nostro ? '<div class="fine"><button id="evannulla">Annulla appuntamento</button><button class="primo" id="evmodifica">Modifica</button></div>' : `<p><small>${e.cal === 'familywall' ? 'Questo appuntamento viene da FamilyWall: si modifica da lì.' : 'Questo appuntamento si modifica da Google Calendar.'}</small></p>` : ''), f => {
     const m = f.querySelector('#evmodifica'), a = f.querySelector('#evannulla');
     if (m) m.onclick = () => appuntamento(e);
     if (a) a.onclick = async () => { if (confirm(`Annullo "${e.titolo}" del ${giorno(dataDi(e.inizio))}?`) && await fai('appuntamento_annulla', { id: e.id }, 'Appuntamento annullato')) chiudi(); };
   });
+}
+function aiutoCalendario() {
+  const c = S.calendari || {}, mio = c.personale || {};
+  apri('I calendari', `<p>${mio.collegato ? `Il tuo Google Calendar è collegato${mio.scrive ? ' e puoi scriverci da qui' : ', in sola lettura'}. Lo vedi solo tu.` : 'Per vedere qui il tuo Google Calendar, condividilo con il calendario del negozio. Si fa una volta sola, da computer:'}</p>`
+    + (mio.collegato ? '' : `<ol><li>Apri calendar.google.com con ${esc(S.utente.email)}</li><li>Ingranaggio → Impostazioni → a sinistra il tuo calendario</li><li>«Condiviso con» → Aggiungi persone: <b>${esc(c.condividiCon || '')}</b></li><li>Permesso: «Apportare modifiche agli eventi» → Invia</li></ol><p><small>Chi entra in Google Calendar con l’account del negozio lo vedrà. Nel gestionale lo vedi solo tu.</small></p>`));
 }
 function chiamataInt(v = {}) {
   const I = S.intermittenti;
@@ -679,7 +773,7 @@ function contesto() {
   const oggi = isoOggi(), r = (t, l) => l.length ? t + '\n' + l.join('\n') + '\n' : '';
   const nomi = [...new Set([...S.pratiche.map(p => p.cliente), ...S.magazzino.map(m => m.Cliente), ...S.contatti.map(c => c.nome)].filter(Boolean))];
   return ('Collaboratori: ' + S.persone.join(', ') + '\n'
-    + r('AGENDA prossimi 14 giorni', eventiDi(oggi, piu(oggi, 14)).map(e => `${dataDi(e.inizio)} ${ora(e.inizio)} ${e.titolo} (${e.chi.join(', ')})`))
+    + r('AGENDA prossimi 14 giorni', eventiDi(oggi, piu(oggi, 14)).filter(e => e.cal !== 'personale').map(e => `${dataDi(e.inizio)} ${ora(e.inizio)} ${e.titolo} (${e.chi.join(', ')})`))
     + r('MAGAZZINO non consegnato', merceAperta().map(m => [m.Cliente, m.Fornitore, m.Ambiente, m.NColli && m.NColli + ' colli', m.Ubicazione].filter(Boolean).join(' | ')))
     + r('PRATICHE APERTE', S.pratiche.filter(p => p.fase !== 'chiuso').map(p => [p.cliente, p.titolo, p.fase, p.prossima, p.chi, p.entro].join(' | ')))
     + r('ORDINI APERTI', S.ordini.filter(ordineAperto).map(o => [o.cliente, o.fornitore, o.descrizione, o.stato, o.entro].join(' | ')))
@@ -784,7 +878,15 @@ const AZIONI = {
   'prev-accettato': id => statoPreventivo(id, 'accettato', 'Accettato'),
   'prev-rifiutato': id => { if (confirm('Segno come rifiutato?')) statoPreventivo(id, 'rifiutato', 'Rifiutato'); },
   arrivo: () => arrivo(),
-  'nuovo-appuntamento': () => appuntamento(),
+  'nuovo-appuntamento': () => appuntamento(null, vista === 'agenda' && calModo !== 'elenco' && calData > isoOggi() ? { data: calData } : {}),
+  'cal-modo': id => { calModo = id; memoria.scrivi('calModo', id); disegna(); },
+  'cal-filtro': id => { calNascosti = calNascosti.includes(id) ? calNascosti.filter(c => c !== id) : [...calNascosti, id]; memoria.scrivi('calNascosti', calNascosti); disegna(); },
+  'cal-passo': id => sposta(Number(id)),
+  'cal-oggi': () => { calData = isoOggi(); disegna(); },
+  'cal-giorno': id => { calData = id; disegna(); },
+  'cal-apri': id => { calData = id; calModo = 'giorno'; disegna(); },
+  'cal-ora': id => appuntamento(null, { data: calData, dalle: id }),
+  'cal-aiuto': () => aiutoCalendario(),
   'apri-merce': id => { if (puo('modifica')) merce(S.magazzino.find(r => String(r.riga) === id)); },
   'apri-utente': id => utente(S.utenti.find(u => u.email === id)),
   'apri-evento': id => evento(S.agenda.find(x => x.id === id)),

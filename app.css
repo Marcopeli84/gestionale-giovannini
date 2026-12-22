@@ -83,3 +83,45 @@ main{padding:14px 14px 96px;max-width:1150px;margin:0 auto}
 @media (pointer:coarse){button{min-height:46px}}
 
 .tasto{flex:1;display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--linea);border-radius:10px;background:#fff;text-decoration:none;font-weight:600}
+
+.modi{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-bottom:10px}
+.modi button{border-radius:0;padding:6px 2px;font-size:14px}
+.modi button:first-child{border-radius:10px 0 0 10px}.modi button:last-child{border-radius:0 10px 10px 0}
+.modi button.su{background:var(--verde);color:#fff;font-weight:700}
+.filtri button.spento{opacity:.45;text-decoration:line-through}
+.punto{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--c)}
+.c-negozio{--c:#a4622d;--cbg:#f6e9de}.c-familywall{--c:#3b6ea5;--cbg:#e4eef8}.c-personale{--c:#6b4c9a;--cbg:#eee8f6}
+.scorri{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.scorri button{min-width:44px;padding:4px 10px}
+.scorri h2{margin:0 0 0 auto;font-size:16px;text-align:right}
+.scorri h2::first-letter{text-transform:uppercase}
+.mese{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;margin:0 -8px 12px}
+.mese .nome{text-align:center;font-size:11px;color:var(--tenue)}
+.cella{display:flex;flex-direction:column;align-items:stretch;gap:2px;min-height:76px;padding:2px;border-radius:8px;overflow:hidden;text-align:left;font-style:normal}
+.cella span{font-size:13px;font-weight:600;text-align:center}
+.cella.fuori{opacity:.45}
+.cella.oggi span{background:var(--verde);color:#fff;border-radius:6px}
+.cella.su{border:2px solid var(--legno);padding:1px}
+.cella i{display:block;font-style:normal;font-size:10px;line-height:1.3;white-space:nowrap;overflow:hidden;padding:0 2px;border-radius:3px;background:var(--cbg);border-left:2px solid var(--c)}
+.cella em{font-style:normal;font-size:10px;color:var(--tenue)}
+button.voce{display:block;width:100%;text-align:left;background:var(--cbg);border:0;border-left:4px solid var(--c);border-radius:8px;padding:5px 8px;font-size:14px;overflow:hidden;overflow-wrap:anywhere}
+.gsett{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;padding:6px 0;border-top:1px solid var(--linea)}
+.gsett .voce{margin-bottom:4px}
+.gtesta{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;background:none;border:0;padding:2px;font-size:12px;color:var(--tenue)}
+.gtesta b{font-size:20px;color:var(--ink);border-radius:8px;padding:0 7px}
+.gsett.oggi .gtesta b{background:var(--verde);color:#fff}
+.interi{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
+.giornata{position:relative;background:var(--carta);border:1px solid var(--linea);border-radius:12px;overflow:hidden;margin-bottom:14px}
+.giornata .ora{border-top:1px solid var(--linea);padding:1px 6px;font-size:11px;color:var(--tenue);cursor:pointer}
+.giornata .ora:first-child{border-top:0}
+.giornata .eventi{position:absolute;top:0;left:48px;right:4px}
+.giornata button.voce{display:flex;flex-direction:column;justify-content:flex-start;position:absolute;min-height:0;font-size:13px;line-height:1.25;padding:2px 6px}
+@media (min-width:900px){
+  .mese{margin:0 0 14px}
+  .cella{min-height:100px}
+  .cella i{font-size:12px}
+  .settimana{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+  .gsett{display:block;border-top:0}
+  .gsett .gtesta{width:100%}
+  .settimana button.voce{font-size:13px;padding:4px 6px}
+}
