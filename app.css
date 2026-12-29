@@ -132,3 +132,9 @@ input[readonly]{background:var(--bg);color:var(--tenue)}
 .accesso .oppure{text-align:center;color:var(--tenue);font-size:13px;margin:18px 0 6px}
 .accesso #congoogle{width:100%;min-height:48px}
 .testa button+button{margin-left:6px}
+.proposte{border:1px solid var(--linea);border-radius:10px;background:#fff;margin-top:4px;overflow:hidden}
+.proposte button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--linea);border-radius:0;padding:8px 12px;min-height:48px;background:#fff}
+.proposte button small,.proposte button b{display:block}
+.proposte button small{color:var(--tenue)}
+.proposte>small{display:block;padding:8px 12px;color:var(--tenue)}
+.scelto{margin:4px 0 0;font-size:13px;color:var(--tenue)}

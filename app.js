@@ -540,11 +540,54 @@ document.addEventListener('input', ev => { if (ev.target.closest('#foglio form')
 const campo = (n, etichetta, val = '', extra = '') => `<label for="c-${n}">${etichetta}</label><input id="c-${n}" name="${n}" value="${esc(val)}" ${extra}>`;
 const area = (n, etichetta, val = '', extra = '') => `<label for="c-${n}">${etichetta}</label><textarea id="c-${n}" name="${n}" ${extra}>${esc(val)}</textarea>`;
 const scelta = (n, etichetta, voci, val) => `<label for="c-${n}">${etichetta}</label><select id="c-${n}" name="${n}">${voci.map(v => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(NOMI_FASE[v] || v || '—')}</option>`).join('')}</select>`;
-function clienti() {
-  const n = new Set([...tuttiContatti().filter(c => c.tipo !== 'fornitore').map(c => c.nome), ...S.pratiche.map(p => p.cliente), ...S.magazzino.map(r => r.Cliente)].filter(Boolean));
-  return `<datalist id="clienti">${[...n].map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
+// campo cliente: si scrive nome o numero e si tocca la persona nell'elenco (i suggerimenti del telefono erano inaffidabili)
+const campoCliente = (val, n = 'cliente') => campo(n, 'Cliente', val, 'data-cliente required autocomplete="off" placeholder="Cerca per nome o numero"')
+  + '<div class="proposte" hidden></div><p class="scelto" hidden></p>';
+// i contatti, più i nomi già usati in pratiche e magazzino ma non ancora in rubrica
+function persone() {
+  const l = tuttiContatti().filter(c => c.tipo !== 'fornitore'), visti = new Set(tuttiContatti().map(c => norm(c.nome)));
+  for (const n of [...S.pratiche.map(p => p.cliente), ...S.magazzino.map(r => r.Cliente)]) if (n && !visti.has(norm(n))) { visti.add(norm(n)); l.push({ nome: String(n), testo: norm(n), telefono: '', indirizzo: '', chiave: '' }); }
+  return l;
 }
-const campoCliente = (val, n = 'cliente') => campo(n, 'Cliente', val, 'list="clienti" required autocomplete="off"') + clienti();
+function cercaPersone(q) {
+  const parole = norm(q).split(' ').filter(Boolean), cifre = String(q).replace(/\D/g, '');
+  const peso = c => norm(c.nome).startsWith(parole[0]) ? 0 : norm(c.nome).split(' ').some(x => x.startsWith(parole[0])) ? 1 : 2;
+  return persone().filter(c => parole.length && (parole.every(x => c.testo.includes(x)) || (cifre.length >= 3 && String(c.telefono).replace(/\D/g, '').includes(cifre))))
+    .sort((a, b) => peso(a) - peso(b) || a.nome.localeCompare(b.nome));
+}
+// la persona toccata nell'elenco (due omonimi restano distinti); altrimenti la prima con quel nome
+const personaDi = el => tuttiContatti().find(c => c.chiave === el.dataset.chiave && norm(c.nome) === norm(el.value)) || delContatto(el.value);
+function mostraScelto(el) {
+  const riga = el.parentElement.querySelector(`#${el.id} + .proposte + .scelto`), c = personaDi(el);
+  const testo = [c.telefono, c.indirizzo].filter(Boolean).join(' · ') || (el.value.trim() && !persone().some(x => norm(x.nome) === norm(el.value)) ? 'Non è nei contatti: salvo solo il nome.' : '');
+  riga.textContent = testo; riga.hidden = !testo;
+}
+function mostraProposte(el) {
+  const box = el.nextElementSibling, l = cercaPersone(el.value);
+  box.innerHTML = l.slice(0, 8).map(c => `<button type="button" data-nome="${esc(c.nome)}" data-chiave="${esc(c.chiave)}"><b>${esc(c.nome)}</b><small>${esc([c.telefono, c.indirizzo].filter(Boolean).join(' · '))}</small></button>`).join('')
+    + (l.length > 8 ? `<small>Altri ${l.length - 8}: scrivi qualche lettera in più.</small>` : '')
+    + (!l.length && el.value.trim() ? '<small>Nessun contatto trovato: resta il nome che scrivi.</small>' : '');
+  box.hidden = !box.innerHTML;
+  el.parentElement.querySelector(`#${el.id} + .proposte + .scelto`).hidden = true;
+}
+const chiudiProposte = el => { el.nextElementSibling.hidden = true; mostraScelto(el); };
+document.addEventListener('input', ev => { if (ev.target.matches('[data-cliente]')) { delete ev.target.dataset.chiave; mostraProposte(ev.target); } });
+document.addEventListener('focusout', ev => { if (ev.target.matches('[data-cliente]')) chiudiProposte(ev.target); });
+document.addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter' || !ev.target.matches('[data-cliente]') || ev.target.nextElementSibling.hidden) return;
+  ev.preventDefault();
+  const primo = ev.target.nextElementSibling.querySelector('button');
+  if (primo) primo.click(); else chiudiProposte(ev.target);
+});
+document.addEventListener('mousedown', ev => { if (ev.target.closest('.proposte')) ev.preventDefault(); });   // il campo non perde il fuoco prima del tocco
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('.proposte button');
+  if (!b) return;
+  const el = b.parentElement.previousElementSibling;
+  el.value = b.dataset.nome; el.dataset.chiave = b.dataset.chiave; sporco = true;
+  chiudiProposte(el); el.blur();
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+});
 function modulo(titolo, campi, bottone, salva, pronto) {
   apri(titolo, `<form>${campi}${puo('modifica') ? `<div class="fine"><button class="primo">${bottone}</button></div>` : ''}</form>`, f => {
     const form = f.querySelector('form');
@@ -556,6 +599,7 @@ function modulo(titolo, campi, bottone, salva, pronto) {
       if (ok) chiudi();
     };
     if (pronto) pronto(form);
+    form.querySelectorAll('[data-cliente]').forEach(el => { mostraScelto(el); caricaRubrica(600000); });
   });
 }
 function chiediData(titolo, fatto) {
@@ -637,7 +681,7 @@ function pratica(p = {}, avviso) {
     'Salva', d => fai('pratica_salva', { pratica: { id: p.id, nid, ...d } }, 'Pratica salvata'),
     form => {
       const riempi = () => {
-        const c = delContatto(form.elements.cliente.value);
+        const c = personaDi(form.elements.cliente);
         for (const k of ['telefono', 'indirizzo']) {
           const el = form.elements[k];
           if (c[k]) el.value = c[k]; else if (el.readOnly) el.value = '';
