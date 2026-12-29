@@ -847,10 +847,10 @@ function assistenza(a) {
   apri(a.cliente + ' · assistenza', `<p><span class="tag">${esc(a.stato)}</span> ${esc(a.descrizione)}<br><small>Aperta da ${esc(a.da)} il ${esc(giorno(a.creata))}${a.inviata ? ' · inviata il ' + esc(giorno(a.inviata)) + ' a ' + esc(a.email) : ''}${a.inviata && f0 && norm(f0.email) !== norm(a.email) ? '<br>Ora nei contatti: ' + esc(f0.email || 'nessuna mail') : ''}</small></p>
     <div class="foto">${a.foto ? '<button type="button" id="vedi">Vedi le foto</button>' : '<small>Nessuna foto</small>'}</div>
     ${a.stato === 'da inviare' && !puo('invio') ? `<div class="banda">Con l’utente ${esc(S.utente.nome)} non si possono inviare mail ai fornitori. <button type="button" data-a="esci">Cambia utente</button></div>` : ''}
-    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campoFornitore(a.fornitore, 'fornitore', 'required')}${campo('email', 'Mail del fornitore', (f0 && f0.email) || delContatto(a.fornitore).mail || a.email, 'type="email" required')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div><details><summary>Leggi o cambia il testo della mail</summary>${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}</details></form>` : ''}
+    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campoFornitore(a.fornitore, 'fornitore', 'required')}${campo('email', 'Mail del fornitore', (f0 && f0.email) || delContatto(a.fornitore).mail || a.email, 'type="email" required')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div><div class="fine"><button type="button" id="salva-solo">Salva senza inviare</button></div><details><summary>Leggi o cambia il testo della mail</summary>${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}</details></form>` : ''}
     ${puoRinviare ? '<div class="fine"><button type="button" id="cambia">Mail sbagliata? Cambia e rinvia</button></div>' : ''}
     ${delContatto(a.fornitore).telefono ? `<div class="fine"><button type="button" data-a="chiama" data-id="${esc(delContatto(a.fornitore).telefono)}">Chiama ${esc(a.fornitore)}</button></div>` : ''}
-    ${puo('modifica') ? `<h2>Cosa vuoi fare?</h2><div class="fine"><button type="button" id="ritocca">Modifica / foto</button>${a.stato === 'risolta' ? `<button type="button" data-a="ass-riapri" data-id="${esc(a.id)}">Riapri</button>` : `${a.stato === 'da inviare' || a.stato === 'arrivato' ? '' : `<button type="button" data-a="ass-arrivato" data-id="${esc(a.id)}">Ricambio arrivato</button>`}<button type="button" data-a="ass-risolta" data-id="${esc(a.id)}">Risolta</button>`}</div>` : ''}`, f => {
+    ${puo('modifica') ? `<h2>Cosa vuoi fare?</h2><div class="fine"><button type="button" id="ritocca">Modifica / foto</button>${a.stato === 'risolta' ? `<button type="button" data-a="ass-riapri" data-id="${esc(a.id)}">Riapri</button>` : `${a.stato === 'da inviare' || a.stato === 'arrivato' ? '' : `<button type="button" data-a="ass-arrivato" data-id="${esc(a.id)}">Ricambio arrivato</button>`}<button type="button" data-a="ass-risolta" data-id="${esc(a.id)}">Risolta</button>`}<button type="button" class="piatto" data-a="ass-elimina" data-id="${esc(a.id)}">Elimina</button></div>` : ''}`, f => {
     const ritocca = f.querySelector('#ritocca');
     if (ritocca) ritocca.onclick = () => nuovaAssistenza({ id: a.id, cliente: a.cliente, descrizione: a.descrizione, fornitore: a.fornitore, praticaId: a.praticaId, foto: a.foto });
     const cambia = f.querySelector('#cambia');
@@ -874,6 +874,17 @@ function assistenza(a) {
         } catch (e) {}
       };
       if (puoInviare) controlla();
+      const solo = form.querySelector('#salva-solo');
+      solo.onclick = async () => {
+        const el = form.elements.fornitore, fornitore = el.value.trim(), email = form.elements.email.value.trim();
+        if (email && !form.elements.email.checkValidity()) return avvisa('Controlla la mail del fornitore', true);
+        const noto = (S.fornitori.find(y => norm(y.nome) === norm(fornitore)) || {}).email || delContatto(fornitore).mail || '';
+        solo.disabled = true;
+        let ok = await fai('assistenza_salva', { assistenza: { id: a.id, modifica: true, cliente: a.cliente, descrizione: a.descrizione, fornitore, email } }, 'Assistenza salvata, mail non inviata');
+        // la scheda legge la mail dal fornitore: se l'ho cambiata qui va salvata anche lì
+        if (ok && fornitore && email && email.toLowerCase() !== noto.toLowerCase()) ok = await fai('fornitore_salva', { nome: fornitore, email }, 'Assistenza e mail del fornitore salvate, niente inviato');
+        if (ok) chiudi(); else solo.disabled = false;
+      };
       // la mail segue il fornitore scelto: mai lasciare quella proposta per un altro
       let proposta = form.elements.email.value;
       form.elements.fornitore.onchange = () => {
