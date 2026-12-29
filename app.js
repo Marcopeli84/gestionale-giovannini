@@ -95,7 +95,7 @@ async function aggiorna() {
   catch (e) { if (e.message !== 'accesso') { offline = true; disegna(); } }
 }
 // spedisce le assistenze salvate sul telefono; quella rifiutata resta in elenco e non blocca le altre
-let spedendo = false, ancora = false, bloccate = 0;
+let spedendo = false, ancora = false, bloccate = 0, daInviare = '';
 async function contaCoda() { const l = await coda.tutte(); inCoda = l.length; bloccate = l.filter(x => x.errore).length; return l; }
 async function spedisciCoda(riprova) {
   if (!token) return;
@@ -114,6 +114,10 @@ async function spedisciCoda(riprova) {
     spedendo = false;
     await contaCoda();
     if (S && token) disegna();
+    const n = daInviare && S && trova('assistenze', daInviare);
+    const subito = n && !aperto();
+    if (!ancora) daInviare = '';   // solo appena salvata: più tardi non deve comparire da sola
+    if (subito) { daInviare = ''; nota = 'Salvata. Ora puoi mandarla al fornitore, oppure chiudi e lo fai dopo.'; assistenza(n); }
     if (ancora) spedisciCoda();
   }
 }
@@ -397,7 +401,7 @@ const VISTE = {
     const fasi = FASI.slice(0, -1).map(f => ({ f, n: S.pratiche.filter(p => p.fase === f).length })).filter(x => x.n);
     return `<div class="testa"><h1>Ciao ${esc(S.utente.nome)} · ${esc(giorno(oggi))}</h1>${puo('modifica') ? '<button class="solo-grande legno" data-a="nuovo">+ Nuovo</button>' : ''}</div>
     ${puo('modifica') ? `<form class="parla" id="parla"><input id="frase" autocomplete="off" enterkeyhint="send" placeholder="Scrivi o detta cosa fare…" value="${esc(bozza)}"><button type="button" id="mic" aria-label="Detta a voce">🎤</button><button class="primo" aria-label="Invia">➤</button></form>
-    <div class="rapide solo-piccolo"><button data-a="nuova-assistenza">📷 Assistenza</button><button data-a="nuovo-appuntamento">📅 Appuntamento</button><button data-a="arrivo">📦 Arrivo merce</button>${puo('intermittenti') ? '<button data-a="intermittente">👷 Intermittente</button>' : '<button data-a="nuova-pratica">📁 Pratica</button>'}</div>` : ''}
+    <div class="rapide solo-piccolo"><button data-a="nuova-assistenza">📷 Assistenza</button><button data-a="nuovo-appuntamento">📅 Appuntamento</button><button data-a="arrivo">📦 Arrivo merce</button><button data-a="intermittente">👷 Intermittente</button></div>` : ''}
     <div class="conta">${conta(nCons, 'consegne 7 gg', 'agenda')}${conta(nAss, 'assistenze', 'assistenze')}${conta(nArr, 'in arrivo', 'magazzino')}${puo('preventivi') ? conta(nPrev, 'preventivi', 'preventivi') : conta(S.pratiche.filter(p => p.fase !== 'chiuso').length, 'pratiche', 'pratiche')}</div>
     <div class="colonne casa">${blocco(tutto ? 'Tutte le attività' : 'Da fare oggi', [...fare.filter(x => x.quando < oggi).map(rigaFare), ...ev.map(e => rigaEvento(e)), ...fare.filter(x => x.quando >= oggi).map(rigaFare)], 'Niente in sospeso.', `<button class="piatto" data-a="tutto">${tutto ? 'Mostra solo oggi' : 'Mostra tutte le attività'}</button>`)}
     <div class="solo-grande">${blocco('Da fare in ufficio', ufficio, 'Niente in attesa.')}${blocco('Pratiche', fasi.map(x => `<div class="riga"><div class="corpo" data-a="fase" data-id="${x.f}">${esc(NOMI_FASE[x.f] || x.f)}</div><span class="tag">${x.n}</span></div>`), 'Nessuna pratica aperta.')}</div></div>`;
@@ -417,7 +421,8 @@ const VISTE = {
   magazzino() { return testa('Magazzino', 'arrivo', '+ Arrivo merce') + barra() + `<div id="lista">${LISTE.magazzino()}</div>`; },
   intermittenti() {
     const I = S.intermittenti;
-    if (!I) return '<div class="testa"><h1>Intermittenti</h1></div>' + blocco('Non abilitato', [], 'Il tuo utente non gestisce gli intermittenti.');
+    if (!puo('intermittenti')) return '<div class="testa"><h1>Intermittenti</h1></div>' + nonAbilitato('gli intermittenti');
+    if (!I) return '<div class="testa"><h1>Intermittenti</h1></div>' + blocco('Non disponibile', [], 'Premi Aggiorna i dati.');
     const oggi = isoOggi(), periodo = c => c.al === c.dal ? giorno(c.dal) : giorno(c.dal) + ' → ' + giorno(c.al);
     const riga = c => `<div class="riga"><div class="corpo"><span class="tag ${c.stato === 'inviata' ? 'ok' : c.stato === 'da inviare' ? 'ambra' : ''}">${esc(c.stato)}</span><b>${esc(periodo(c))}</b><small>${esc(c.lavoratore)}</small></div>${puo('modifica') && ['da inviare', 'non confermata'].includes(c.stato) ? `<div class="azioni"><button data-a="int-annulla" data-id="${esc(c.id)}">Annulla</button></div>` : ''}</div>`;
     const avanti = I.chiamate.filter(c => c.al >= oggi && !c.stato.startsWith('annullata')).sort((a, b) => a.dal.localeCompare(b.dal));
@@ -434,13 +439,14 @@ const VISTE = {
     // su PC e tablet: una colonna per stato, sempre visibile; sul telefono solo quelle con qualcosa dentro
     const stati = ['da inviare', 'inviata', 'in arrivo', 'arrivato', 'risolta'], fissi = ['da inviare', 'inviata', 'arrivato'];
     return testa('Assistenze', 'nuova-assistenza', '+ Assistenza') + '<div class="colonne">' + stati.map(st => {
-      const l = S.assistenze.filter(a => a.stato === st).slice(st === 'risolta' ? -10 : 0);
+      const l = S.assistenze.filter(a => a.stato === st).slice(st === 'risolta' ? -30 : 0);
       if (!l.length && !fissi.includes(st)) return '';
-      const b = blocco(st, l.map(a => `<div class="riga"><div class="corpo" data-a="apri-assistenza" data-id="${esc(a.id)}"><b>${esc(a.cliente)}</b> ${a.foto ? '📷' : ''}<small>${esc(a.descrizione)}${a.fornitore ? ' · ' + esc(a.fornitore) : ''}</small><small>${esc(a.inviata ? 'inviata ' + giorno(a.inviata) : 'aperta ' + giorno(a.creata))}${a.da ? ' · ' + esc(a.da) : ''}</small></div></div>`), 'Nessuna.');
+      const b = blocco(st, l.map(a => `<div class="riga"><div class="corpo" data-a="apri-assistenza" data-id="${esc(a.id)}"><b>${esc(a.cliente)}</b> ${a.foto ? '📷' : ''}<small>${esc(a.descrizione)}${a.fornitore ? ' · ' + esc(a.fornitore) : ''}</small><small>${esc(a.inviata ? 'inviata ' + giorno(a.inviata) : 'aperta ' + giorno(a.creata))}${a.da ? ' · ' + esc(a.da) : ''}</small></div>${st === 'da inviare' && puo('invio') ? `<div class="azioni"><button class="legno" data-a="apri-assistenza" data-id="${esc(a.id)}">Invia al fornitore</button></div>` : ''}</div>`), 'Nessuna.');
       return l.length ? b : `<div class="solo-grande">${b}</div>`;
     }).join('') + '</div>' + (S.assistenze.length ? '' : '<div class="solo-piccolo vuoto">Nessuna assistenza.</div>');
   },
   preventivi() {
+    if (!puo('preventivi')) return '<div class="testa"><h1>Preventivi</h1></div>' + nonAbilitato('i preventivi');
     const st = filtro || 'da inviare', n = v => S.preventivi.filter(q => q.stato === v).length || '';
     return testa('Preventivi', 'nuovo-preventivo', '+ Preventivo') + barra()
       + `<div class="filtri">${[['da inviare', 'Da inviare'], ['inviato', 'Inviati'], ['accettato', 'Accettati'], ['rifiutato', 'Rifiutati']].map(([v, t]) => `<button data-a="filtro" data-id="${v}" class="${st === v ? 'su' : ''}">${t} ${n(v)}</button>`).join('')}</div><div id="lista">${LISTE.preventivi()}</div>`;
@@ -454,7 +460,7 @@ const VISTE = {
   },
   altro() {
     const voce = (t, a) => `<div class="riga"><div class="corpo" data-a="${a[0]}" data-id="${a[1] || ''}"><b>${t}</b></div></div>`;
-    return `<div class="testa"><h1>Altro</h1></div>` + blocco('Sezioni', [voce('Assistenze', ['vai', 'assistenze']), voce('Preventivi', ['vai', 'preventivi']), voce('Contatti', ['vai', 'contatti']), ...(puo('intermittenti') ? [voce('Intermittenti', ['vai', 'intermittenti'])] : []), voce('Aggiorna i dati', ['aggiorna']), voce('Calendari', ['cal-aiuto']), voce('Esci da questo dispositivo', ['esci'])], '')
+    return `<div class="testa"><h1>Altro</h1></div>` + blocco('Sezioni', [voce('Assistenze', ['vai', 'assistenze']), voce('Preventivi', ['vai', 'preventivi']), voce('Contatti', ['vai', 'contatti']), voce('Intermittenti', ['vai', 'intermittenti']), voce('Aggiorna i dati', ['aggiorna']), voce('Calendari', ['cal-aiuto']), voce('Esci o cambia utente', ['esci'])], '', `<p><small>Sei entrato come <b>${esc(S.utente.nome)}</b> (${esc(S.utente.email)})</small></p>`)
       + (S.utente.admin ? blocco('Utenti', S.utenti.map(u => `<div class="riga"><div class="corpo" data-a="apri-utente" data-id="${esc(u.email)}"><b>${esc(u.nome)}</b> <span class="tag ${u.attivo ? 'ok' : ''}">${u.attivo ? u.ruolo : 'disattivato'}</span><small>${esc(u.email)}</small></div></div>`), '', '<button class="piatto" data-a="apri-utente" data-id="">+ Utente</button>') : '');
   },
 };
@@ -507,6 +513,7 @@ function rigaContatto(c) {
   const apribile = puo('modifica') ? ` data-a="contatto" data-id="${esc(c.chiave)}"` : '';
   return `<div class="riga"><div class="corpo"${apribile}><b>${esc(c.nome)}</b>${c.tipo === 'fornitore' ? ' <span class="tag ambra">fornitore</span>' : ''}${c.google.length ? ' <span class="tag ok">Google</span>' : ''}<small>${esc([c.telefono, c.mail, c.indirizzo, /^(cliente|fornitore)$/i.test(c.note) ? '' : c.note].filter(Boolean).join(' · ') || 'solo il nome')}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}${apribile ? `<button${apribile}>Modifica</button>` : ''}</div></div>`;
 }
+const nonAbilitato = cosa => `<section class="scheda"><p>Sei entrato come <b>${esc(S.utente.nome)}</b> (${esc(S.utente.email)}), che non gestisce ${cosa}.</p><div class="fine"><button data-a="esci">Entra con un altro utente</button></div></section>`;
 const testa = (t, a, b) => `<div class="testa"><h1>${t}</h1>${puo('modifica') ? `<button class="legno" data-a="${a}">${b}</button>` : ''}</div>`;
 const barra = () => `<input class="cerca" id="cerca" type="search" placeholder="Cerca…" value="${esc(cerca)}">`;
 
@@ -516,7 +523,7 @@ const MENU_PICCOLO = [['home', 'Home'], ['pratiche', 'Pratiche'], ['agenda', 'Ag
 function disegna() {
   if (!token) return paginaAccesso();
   if (!S) { $('#app').innerHTML = `<div class="accesso">${offline ? 'Non riesco a caricare i dati. <button id="riprova">Riprova</button>' : 'Carico i dati…'}</div>`; if ($('#riprova')) $('#riprova').onclick = aggiorna; return; }
-  const menu = (voci) => voci.filter(v => (v[0] !== 'preventivi' || puo('preventivi')) && (v[0] !== 'intermittenti' || puo('intermittenti'))).map(([v, t]) => `<button data-a="vai" data-id="${v}" class="${vista === v ? 'su' : ''}">${t}</button>`).join('');
+  const menu = (voci) => voci.map(([v, t]) => `<button data-a="vai" data-id="${v}" class="${vista === v ? 'su' : ''}">${t}</button>`).join('');
   const fuoco = document.activeElement && document.activeElement.id === 'cerca';
   const scriveva = document.activeElement && document.activeElement.id === 'frase';
   if ($('#frase')) bozza = $('#frase').value;
@@ -668,16 +675,30 @@ function indirizziDi(c) {
     ...(c.google || []).flatMap(g => g.indirizzi || (g.indirizzo ? [{ tipo: 'Altro', testo: g.indirizzo }] : []))].filter(Boolean);
   return l.filter((x, i) => l.findIndex(y => norm(y.testo) === norm(x.testo)) === i);
 }
-// aggiunge indirizzo (e telefono) al contatto: in Google, altrimenti nel foglio
+const cifre = t => chiaveTel(t) || String(t || '').trim();
+// un secondo numero già noto non sostituisce il principale
+const numeroNuovo = (c, t) => !!t && ![c.telefono, ...(c.google || []).flatMap(g => g.telefoni || [])].some(x => cifre(x) === cifre(t));
+// aggiunge l'indirizzo e aggiorna il telefono nel contatto, ovunque sia: il contatto è l'unica origine
 async function salvaNelContatto(c, nome, ind, telefono) {
   const conG = c.google || [], g = conG.find(x => x.a === NEGOZIO) || conG[0], f = c.foglio || {};
-  const telNuovo = telefono && !c.telefono ? { telefono } : {};
-  if (g && g.indirizzi) return inGoogle('contatto_salva', g.a, { id: g.id, ...telNuovo, ...(ind ? { indirizzi: [...g.indirizzi, ind] } : {}) }, 'Contatto aggiornato in Google');
+  const tel = numeroNuovo(c, telefono) ? telefono : '';
+  const campo_ = ind && (ind.tipo === 'Consegna' ? 'consegna' : 'indirizzo');
+  const nelFoglio = extra => fai('contatto_salva', { contatto: { riga: c.riga, id: c.id, era: c.riga ? c.nome : '', eraTipo: c.riga ? c.tipo : '', nome: f.nomeProprio || '', cognome: f.cognome || (f.nomeProprio ? '' : nome), telefono: tel || c.telefono || '', tipo: c.tipo || 'cliente', mail: f.mail || c.mail || '', indirizzo: f.via || '', citta: f.citta || '', consegna: f.consegna || '', note: f.note || '', ...extra } }, 'Contatto salvato');
+  // il numero del foglio comanda sugli altri: va aggiornato per primo
+  if (c.riga && tel && !await nelFoglio({})) return false;
+  if (g) {
+    let ok = true;
+    for (const x of conG) {
+      const cambia = { ...(tel ? { telefono: tel } : {}), ...(x === g && ind ? { indirizzi: [...(x.indirizzi || (x.indirizzo ? [{ tipo: 'Altro', testo: x.indirizzo }] : [])), ind] } : {}) };
+      if (Object.keys(cambia).length) ok = await inGoogle('contatto_salva', x.a, { id: x.id, ...cambia }, 'Contatto aggiornato in Google') && ok;
+    }
+    return ok;
+  }
+  if (c.riga && !ind) return true;
   if (R.account.some(a => a.email === NEGOZIO && !a.errore))
     return inGoogle('contatto_salva', NEGOZIO, { nome: f.nomeProprio || '', cognome: f.cognome || (f.nomeProprio ? '' : nome), telefono: telefono || c.telefono || '', mail: c.mail || '', indirizzi: [...indirizziDi(c), ...(ind ? [ind] : [])] }, 'Contatto salvato in Google');
-  const campo_ = ind && (ind.tipo === 'Consegna' ? 'consegna' : 'indirizzo');
   if (campo_ && (campo_ === 'consegna' ? f.consegna : f.via)) { avvisa('Per un secondo indirizzo serve l’account Google del negozio: premi + Account nei Contatti.', true); return false; }
-  return fai('contatto_salva', { contatto: { riga: c.riga, id: c.id, era: c.chiave ? c.nome : '', eraTipo: c.chiave ? c.tipo : '', nome: f.nomeProprio || '', cognome: f.cognome || (f.nomeProprio ? '' : nome), telefono: telefono || c.telefono || '', tipo: 'cliente', mail: c.mail || '', indirizzo: f.via || '', citta: f.citta || '', consegna: f.consegna || '', note: f.note || '', ...(campo_ ? { [campo_]: ind.testo } : {}) } }, 'Contatto salvato');
+  return nelFoglio(campo_ ? { [campo_]: ind.testo } : {});
 }
 const rigaIndirizzo = (x = { tipo: 'Consegna', testo: '' }) => `<div class="indirizzo"><select aria-label="Tipo di indirizzo">${['Consegna', 'Fatturazione', 'Altro'].map(t => `<option ${t === x.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select><input value="${esc(x.testo)}" aria-label="Indirizzo" placeholder="Via, numero, città"><button type="button" class="piatto" data-togli aria-label="Togli">✕</button></div>`;
 const bloccoIndirizzi = (titolo, l) => `<label>${titolo}</label><div id="indirizzi">${l.map(rigaIndirizzo).join('')}</div><button type="button" class="piatto" id="piu-indirizzo">+ Altro indirizzo</button>`;
@@ -783,6 +804,7 @@ function nuovaAssistenza(base = {}) {
       const dati = { assistenza: { id, praticaId: base.praticaId || '', ...(base.id ? { modifica: true } : {}), ...(togli.size ? { togli: [...togli] } : {}), ...d }, file: foto.map((x, i) => ({ nome: `foto-${id}-${marca}-${i + 1}.jpg`, tipo: 'image/jpeg', dati: x })) };
       try { await coda.metti({ k: id + marca, azione: 'assistenza_salva', dati }); }   // prima sul telefono, poi spedisco
       catch (e) { return fai('assistenza_salva', dati, 'Assistenza salvata'); }
+      if (!base.id && puo('invio') && navigator.onLine) daInviare = id;
       inCoda++; chiudi();
       avvisa(navigator.onLine ? 'Salvo l’assistenza…' : 'Salvata sul telefono: parte quando torna il segnale');
       disegna(); spedisciCoda();
@@ -823,12 +845,12 @@ function assistenza(a) {
   const f0 = S.fornitori.find(f => norm(f.nome) === norm(a.fornitore));
   const testo = `Buongiorno,\n\nsegnaliamo un problema sull'ordine per il cliente ${a.cliente}:\n\n${a.descrizione}\n\nIn allegato le foto. Potete farci sapere come procedere e i tempi per il ricambio?\n\nGrazie,\n${S.utente.nome} - Giovannini Arredamenti`;
   apri(a.cliente + ' · assistenza', `<p><span class="tag">${esc(a.stato)}</span> ${esc(a.descrizione)}<br><small>Aperta da ${esc(a.da)} il ${esc(giorno(a.creata))}${a.inviata ? ' · inviata il ' + esc(giorno(a.inviata)) + ' a ' + esc(a.email) : ''}${a.inviata && f0 && norm(f0.email) !== norm(a.email) ? '<br>Ora nei contatti: ' + esc(f0.email || 'nessuna mail') : ''}</small></p>
-    ${delContatto(a.fornitore).telefono ? `<div class="fine"><button type="button" data-a="chiama" data-id="${esc(delContatto(a.fornitore).telefono)}">Chiama ${esc(a.fornitore)}</button></div>` : ''}
     <div class="foto">${a.foto ? '<button type="button" id="vedi">Vedi le foto</button>' : '<small>Nessuna foto</small>'}</div>
+    ${a.stato === 'da inviare' && !puo('invio') ? `<div class="banda">Con l’utente ${esc(S.utente.nome)} non si possono inviare mail ai fornitori. <button type="button" data-a="esci">Cambia utente</button></div>` : ''}
+    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campoFornitore(a.fornitore, 'fornitore', 'required')}${campo('email', 'Mail del fornitore', (f0 && f0.email) || delContatto(a.fornitore).mail || a.email, 'type="email" required')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div><details><summary>Leggi o cambia il testo della mail</summary>${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}</details></form>` : ''}
     ${puoRinviare ? '<div class="fine"><button type="button" id="cambia">Mail sbagliata? Cambia e rinvia</button></div>' : ''}
-    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campoFornitore(a.fornitore, 'fornitore', 'required')}${campo('email', 'Mail del fornitore', (f0 && f0.email) || delContatto(a.fornitore).mail || a.email, 'type="email" required')}${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div></form>` : ''}
-    ${puo('modifica') ? '<div class="fine"><button type="button" id="ritocca">Modifica o aggiungi foto</button></div>' : ''}
-    ${puo('modifica') && a.stato !== 'risolta' ? `<div class="fine">${a.stato === 'da inviare' ? '' : '<button data-a="ass-arrivato" data-id="' + esc(a.id) + '">Ricambio arrivato</button>'}<button data-a="ass-risolta" data-id="${esc(a.id)}">Risolta</button></div>` : ''}`, f => {
+    ${delContatto(a.fornitore).telefono ? `<div class="fine"><button type="button" data-a="chiama" data-id="${esc(delContatto(a.fornitore).telefono)}">Chiama ${esc(a.fornitore)}</button></div>` : ''}
+    ${puo('modifica') ? `<h2>Cosa vuoi fare?</h2><div class="fine"><button type="button" id="ritocca">Modifica / foto</button>${a.stato === 'risolta' ? `<button type="button" data-a="ass-riapri" data-id="${esc(a.id)}">Riapri</button>` : `${a.stato === 'da inviare' || a.stato === 'arrivato' ? '' : `<button type="button" data-a="ass-arrivato" data-id="${esc(a.id)}">Ricambio arrivato</button>`}<button type="button" data-a="ass-risolta" data-id="${esc(a.id)}">Risolta</button>`}</div>` : ''}`, f => {
     const ritocca = f.querySelector('#ritocca');
     if (ritocca) ritocca.onclick = () => nuovaAssistenza({ id: a.id, cliente: a.cliente, descrizione: a.descrizione, fornitore: a.fornitore, praticaId: a.praticaId, foto: a.foto });
     const cambia = f.querySelector('#cambia');
@@ -1040,7 +1062,7 @@ function appuntamento(e, bozzaEv = {}) {
   const nomi = [...S.persone, ...v.chi.filter(n => n && !S.persone.includes(n))];
   modulo(e ? 'Modifica appuntamento' : 'Nuovo appuntamento',
     campoCerca('cliente', 'cliente', 'Cliente', v.cliente || '', 'data-con-nuovo')
-    + `<div id="nuovo-tel" hidden>${campo('telefono', 'Telefono del cliente', v.telefono || '', 'type="tel"')}</div>`
+    + campo('telefono', 'Telefono', v.telefono || '', 'type="tel"')
     + scelta('motivo', 'Motivo (facoltativo)', ['', ...MOTIVI], v.motivo || '')
     + campo('titolo', 'Titolo (cliente + cosa)', v.titolo, 'required placeholder="es. Rossi sopralluogo"') + campo('data', 'Giorno', v.data, `type="date" required min="${isoOggi()}"`)
     + `<div class="due"><div>${campo('dalle', 'Dalle', v.dalle, 'type="time" required')}</div><div>${campo('alle', 'Alle', v.alle, 'type="time" required')}</div></div>`
@@ -1062,19 +1084,24 @@ function appuntamento(e, bozzaEv = {}) {
         const x = S.agenda.find(x => (!e || x.id !== e.id) && x.inizio.length > 10 && dataDi(x.inizio) === d.data && x.chi.includes(n) && ora(x.inizio) < d.alle && ora(x.fine) > d.dalle);
         if (x && !confirm(`${n} ha già "${x.titolo}" in quell'orario. Salvo lo stesso?`)) return false;
       }
-      const numero = tel || c.telefono || '';
+      const numero = tel || c.telefono || '', telCambiato = numeroNuovo(c, tel);
       const ok = await fai(e ? 'appuntamento_modifica' : 'appuntamento_nuovo', { evento: { titolo: d.titolo, data: d.data, dalle: d.dalle, alle: d.alle, cal: d.cal, note: d.note, luogo, motivo: d.motivo, chi, cliente: [nome, numero].filter(Boolean).join(' · '), id: e && e.id } }, e ? 'Appuntamento modificato' : 'Appuntamento in calendario');
       // poi il contatto: l'appuntamento è già salvo anche se questo non riesce
-      if (ok && nome && (daSalvare || (nuovo && (el.dataset.chiave === 'nuovo' || tel)) || (!nuovo && tel && !c.telefono)))
+      if (ok && nome && (daSalvare || (nuovo && (el.dataset.chiave === 'nuovo' || tel)) || (!nuovo && telCambiato)))
         await salvaNelContatto(c, nome, daSalvare ? { tipo: d.tipoInd, testo: luogo } : null, tel);
       return ok;
     },
     form => {
       const el = form.elements.cliente, luogo = form.elements.luogo, titolo = form.elements.titolo, motivo = form.elements.motivo;
-      let auto = '', autoInd = '';
+      const campoTel = form.elements.telefono;
+      let auto = '', autoInd = '', autoTel = campoTel.value;
+      // omonimi: in modifica si riprende quello con il numero scritto nell'appuntamento
+      const suo = e && v.telefono && tuttiContatti().find(x => norm(x.nome) === norm(v.cliente) && cifre(x.telefono) === cifre(v.telefono));
+      if (suo) el.dataset.chiave = suo.chiave;
       const aggiorna_ = proponi_ => {
         const nome = el.value.trim(), c = nome ? personaDi(el) : {}, miei = c.chiave ? indirizziDi(c) : [];
-        form.querySelector('#nuovo-tel').hidden = !nome || !!c.telefono;
+        // il numero è quello del contatto; quello scritto a mano resta
+        if (!campoTel.value || campoTel.value === autoTel) campoTel.value = autoTel = c.telefono || (e && nome === v.cliente ? v.telefono : '');
         luogo.required = fuoriNegozio(motivo.value);
         form.querySelector('label[for=c-luogo]').textContent = luogo.required ? 'Indirizzo (serve)' : 'Indirizzo';
         // l'indirizzo messo da me per un altro cliente non deve restare
@@ -1107,7 +1134,15 @@ function appuntamento(e, bozzaEv = {}) {
 }
 function evento(e) {
   const nostro = e.cal === 'negozio' || (e.cal === 'personale' && ((S.calendari || {}).personale || {}).scrive);
-  apri(e.titolo, `<p>${esc(giorno(dataDi(e.inizio)))} ${esc(ora(e.inizio))}${e.fine && e.inizio.length > 10 ? ' – ' + esc(ora(e.fine)) : ''}<br>${esc(e.chi.join(', '))}<br>${esc(e.luogo)}</p><p style="white-space:pre-wrap">${esc(e.descrizione.replace(/<[^>]+>/g, ' '))}</p>`
+  const [cliente, telScritto] = rigaDi(e.descrizione, 'Cliente').split(' · ');
+  const c = cliente ? tuttiContatti().find(x => norm(x.nome) === norm(cliente) && cifre(x.telefono) === cifre(telScritto)) || delContatto(cliente) : {};
+  const tel = c.telefono || telScritto || '';
+  const resto = e.descrizione.replace(/<[^>]+>/g, ' ').split('\n').filter(r => !/^(cliente|chi ci va): /i.test(r)).join('\n');
+  apri(e.titolo, `<p>${esc(giorno(dataDi(e.inizio)))} ${esc(ora(e.inizio))}${e.fine && e.inizio.length > 10 ? ' – ' + esc(ora(e.fine)) : ''}<br>${esc(e.chi.join(', '))}</p>`
+    + (cliente || tel ? `<p><b>${esc(cliente || '')}</b><br>${tel ? esc(tel) : '<small>Nessun telefono: aggiungilo con Modifica</small>'}</p>` : '')
+    + (e.luogo ? `<p>${esc(e.luogo)}</p>` : '')
+    + (tel || e.luogo ? `<div class="fine">${tel ? `<button data-a="chiama" data-id="${esc(tel)}">Chiama</button>` : ''}${e.luogo ? `<button data-a="mappa" data-id="${esc(e.luogo)}">Mappa</button>` : ''}</div>` : '')
+    + `<p style="white-space:pre-wrap">${esc(resto)}</p>`
     + (puo('modifica') ? nostro ? '<div class="fine"><button id="evannulla">Annulla appuntamento</button><button class="primo" id="evmodifica">Modifica</button></div>' : `<p><small>${e.cal === 'familywall' ? 'Questo appuntamento viene da FamilyWall: si modifica da lì.' : 'Questo appuntamento si modifica da Google Calendar.'}</small></p>` : ''), f => {
     const m = f.querySelector('#evmodifica'), a = f.querySelector('#evannulla');
     if (m) m.onclick = () => appuntamento(e);
@@ -1121,7 +1156,8 @@ function aiutoCalendario() {
 }
 function chiamataInt(v = {}) {
   const I = S.intermittenti;
-  if (!I || !puo('intermittenti')) return avvisa('Il tuo utente non gestisce gli intermittenti.', true);
+  if (!puo('intermittenti')) { if (aperto()) chiudi(); return AZIONI.vai('intermittenti'); }
+  if (!I) return avvisa('Intermittenti non disponibili: premi Aggiorna i dati.', true);
   const oggi = isoOggi();
   modulo('Nuova chiamata', scelta('lavoratore', 'Lavoratore', I.lavoratori, I.lavoratori[0]) + `<div class="due"><div>${campo('dal', 'Dal giorno', v.dal, `type="date" required min="${oggi}"`)}</div><div>${campo('al', 'Al (se più giorni)', v.al && v.al !== v.dal ? v.al : '', `type="date" min="${oggi}"`)}</div></div>`
     + '<p><small>Registro la chiamata e preparo il PDF. L’invio al Ministero lo confermi su Telegram, come sempre.</small></p>',
@@ -1257,7 +1293,19 @@ const AZIONI = {
   lettera: k => { if (cerca) return; aperte.has(k) ? aperte.delete(k) : aperte.add(k); $('#lista').innerHTML = LISTE.contatti(); },
   'google-gestisci': () => gestisciAccount(),
   'ass-arrivato': async id => { if (await fai('assistenza_stato', { id, stato: 'arrivato' }, 'Ricambio arrivato')) chiudi(); },
-  'ass-risolta': async id => { if (await fai('assistenza_stato', { id, stato: 'risolta' }, 'Assistenza chiusa')) chiudi(); },
+  'ass-risolta': async id => {
+    const a = trova('assistenze', id), prima = a ? a.stato : 'da inviare';
+    if (await fai('assistenza_stato', { id, stato: 'risolta' }, 'Assistenza chiusa', ['Annulla', () => fai('assistenza_stato', { id, stato: prima, entro: isoOggi() }, 'Assistenza riaperta')])) { if (aperto()) chiudi(); }
+  },
+  'ass-riapri': async id => {
+    const a = trova('assistenze', id);
+    if (await fai('assistenza_stato', { id, stato: a.inviata ? 'inviata' : 'da inviare', entro: isoOggi() }, 'Assistenza riaperta')) chiudi();
+  },
+  'ass-elimina': async id => {
+    const a = trova('assistenze', id);
+    if (!confirm(`Elimino l’assistenza di ${a.cliente} («${a.descrizione.slice(0, 60)}»)?`)) return;
+    if (await fai('assistenza_elimina', { id }, 'Assistenza eliminata')) chiudi();
+  },
   'nuovo-ordine': id => ordine({ praticaId: id || '' }),
   'apri-ordine': id => ordine(trova('ordini', id)),
   'ord-ordinato': id => ordine({ ...trova('ordini', id), stato: 'ordinato', entro: piu(isoOggi(), 14) }),

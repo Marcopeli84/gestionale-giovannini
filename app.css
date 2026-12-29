@@ -174,3 +174,4 @@ input[readonly]{background:var(--bg);color:var(--tenue)}
 .indirizzo select{width:auto}
 .indirizzo input{flex:1;min-width:170px}
 
+details summary{cursor:pointer;padding:.6rem 0;font-weight:600}
