@@ -162,4 +162,15 @@ input[readonly]{background:var(--bg);color:var(--tenue)}
 .rubrica .capo b{font-size:18px}
 .rubrica .capo small{margin-left:auto;color:var(--tenue)}
 .scheda.rubrica>.riga{border:0;border-top:1px solid var(--linea);border-radius:0;padding:8px 4px 8px 28px}
+.spunte{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0}
+.spunte:empty{display:none}
+.spunta{display:flex;align-items:center;gap:8px;margin:0;padding:8px 14px;border:1px solid var(--linea);border-radius:22px;min-height:44px;cursor:pointer}
+.spunta input{width:auto;min-height:0;margin:0}
+.spunte button.su{border-color:var(--legno);border-width:2px}
+.spunte button{text-align:left;white-space:normal}
+.aggiungi{display:flex;gap:8px;margin:4px 0}
+.aggiungi input{flex:1;margin:0}
+.indirizzo{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.indirizzo select{width:auto}
+.indirizzo input{flex:1;min-width:170px}
 

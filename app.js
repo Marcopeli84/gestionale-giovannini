@@ -209,11 +209,12 @@ function contattoGoogle(g) {
   const altri = [...(g.telefoni || []).slice(1), ...(g.mails || []).slice(1)];
   modulo(g.nome, `<p><small>In Google: ${esc(g.a)}</small></p><div class="due"><div>${campo('nome', 'Nome', g.nomeProprio)}</div><div>${campo('cognome', 'Cognome o ditta', g.cognome)}</div></div>`
     + campo('telefono', 'Telefono', g.telefono, 'type="tel"') + campo('mail', 'Mail', g.mail, 'inputmode="email" autocapitalize="off"')
-    + `<div class="due"><div>${campo('indirizzo', 'Indirizzo', g.via)}</div><div>${campo('citta', 'Città', g.citta)}</div></div>` + area('note', 'Note', g.note)
+    + (g.indirizzi ? bloccoIndirizzi('Indirizzi', g.indirizzi) : `<div class="due"><div>${campo('indirizzo', 'Indirizzo', g.via)}</div><div>${campo('citta', 'Città', g.citta)}</div></div>`) + area('note', 'Note', g.note)
     + (altri.length ? `<p><small>Restano anche: ${esc(altri.join(' · '))}</small></p>` : '')
     + (puo('modifica') ? '<div class="fine"><button type="button" class="piatto" id="elimina">Elimina da Google</button></div>' : ''),
-    'Salva in Google', d => inGoogle('contatto_salva', g.a, { id: g.id, ...d }, 'Salvato in Google'),
+    'Salva in Google', (d, f_) => inGoogle('contatto_salva', g.a, { id: g.id, ...d, ...(g.indirizzi ? { indirizzi: leggiIndirizzi(f_) } : {}) }, 'Salvato in Google'),
     form => {
+      attivaIndirizzi(form);
       const b = form.querySelector('#elimina');
       if (b) b.onclick = async () => {
         if (!confirm(`Elimino «${g.nome}» dai contatti Google di ${g.a}? Sparisce anche dal telefono.`)) return;
@@ -504,7 +505,7 @@ const lettera = nome => { const x = String(nome || '').trim().charAt(0).normaliz
 const aperte = new Set();   // lettere aperte in rubrica
 function rigaContatto(c) {
   const apribile = puo('modifica') ? ` data-a="contatto" data-id="${esc(c.chiave)}"` : '';
-  return `<div class="riga"><div class="corpo"${apribile}><b>${esc(c.nome)}</b>${c.tipo === 'fornitore' ? ' <span class="tag ambra">fornitore</span>' : ''}<small>${esc([c.telefono, c.mail, c.indirizzo, /^(cliente|fornitore)$/i.test(c.note) ? '' : c.note].filter(Boolean).join(' · ') || 'solo il nome')}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}${apribile ? `<button${apribile}>Modifica</button>` : ''}</div></div>`;
+  return `<div class="riga"><div class="corpo"${apribile}><b>${esc(c.nome)}</b>${c.tipo === 'fornitore' ? ' <span class="tag ambra">fornitore</span>' : ''}${c.google.length ? ' <span class="tag ok">Google</span>' : ''}<small>${esc([c.telefono, c.mail, c.indirizzo, /^(cliente|fornitore)$/i.test(c.note) ? '' : c.note].filter(Boolean).join(' · ') || 'solo il nome')}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}${apribile ? `<button${apribile}>Modifica</button>` : ''}</div></div>`;
 }
 const testa = (t, a, b) => `<div class="testa"><h1>${t}</h1>${puo('modifica') ? `<button class="legno" data-a="${a}">${b}</button>` : ''}</div>`;
 const barra = () => `<input class="cerca" id="cerca" type="search" placeholder="Cerca…" value="${esc(cerca)}">`;
@@ -578,7 +579,7 @@ function cercaPersone(q, tipo) {
 }
 const dettagli = (c, tipo) => (tipo === 'fornitore' ? [c.mail, c.telefono] : [c.telefono, c.indirizzo]).filter(Boolean).join(' · ');
 // la persona toccata nell'elenco (due omonimi restano distinti); altrimenti la prima con quel nome
-const personaDi = el => tuttiContatti().find(c => c.chiave === el.dataset.chiave && norm(c.nome) === norm(el.value)) || delContatto(el.value);
+const personaDi = el => el.dataset.chiave === 'nuovo' ? {} : tuttiContatti().find(c => c.chiave === el.dataset.chiave && norm(c.nome) === norm(el.value)) || delContatto(el.value);
 function mostraScelto(el) {
   const riga = el.parentElement.querySelector(`#${el.id} + .proposte + .scelto`), c = personaDi(el);
   const testo = dettagli(c, el.dataset.cerca) || (el.value.trim() && !persone(el.dataset.cerca).some(x => norm(x.nome) === norm(el.value)) ? 'Non è nei contatti: salvo solo il nome.' : '');
@@ -588,7 +589,8 @@ function mostraProposte(el) {
   const box = el.nextElementSibling, l = cercaPersone(el.value, el.dataset.cerca);
   box.innerHTML = l.slice(0, 8).map(c => `<button type="button" data-nome="${esc(c.nome)}" data-chiave="${esc(c.chiave)}"><b>${esc(c.nome)}</b><small>${esc(dettagli(c, el.dataset.cerca))}</small></button>`).join('')
     + (l.length > 8 ? `<small>Altri ${l.length - 8}: scrivi qualche lettera in più.</small>` : '')
-    + (!l.length && el.value.trim() ? '<small>Nessun contatto trovato: resta il nome che scrivi.</small>' : '');
+    + (el.hasAttribute('data-con-nuovo') && el.value.trim() ? `<button type="button" data-nome="${esc(el.value.trim())}" data-chiave="nuovo"><b>+ Nuovo cliente con questo nome</b><small>${esc(el.value.trim())}</small></button>`
+      : !l.length && el.value.trim() ? '<small>Nessun contatto trovato: resta il nome che scrivi.</small>' : '');
   box.hidden = !box.innerHTML;
   el.parentElement.querySelector(`#${el.id} + .proposte + .scelto`).hidden = true;
 }
@@ -658,6 +660,34 @@ function tuttiContatti() {
   daS = S; daR = R; daQuando = R.quando; daQuanti = R.contatti;
   return unione = l.sort((a, b) => a.nome.localeCompare(b.nome));
 }
+const NEGOZIO = 'giovannini.arredamenti@gmail.com';   // qui vanno i contatti nuovi
+// tutti gli indirizzi di un contatto, da foglio e rubriche, senza ripetizioni
+function indirizziDi(c) {
+  const f = c.foglio || c, con = x => [x, f.citta && !norm(x).includes(norm(f.citta)) ? f.citta : ''].filter(Boolean).join(', ');
+  const l = [f.via && { tipo: 'Fatturazione', testo: con(f.via) }, f.consegna && { tipo: 'Consegna', testo: con(f.consegna) },
+    ...(c.google || []).flatMap(g => g.indirizzi || (g.indirizzo ? [{ tipo: 'Altro', testo: g.indirizzo }] : []))].filter(Boolean);
+  return l.filter((x, i) => l.findIndex(y => norm(y.testo) === norm(x.testo)) === i);
+}
+// aggiunge indirizzo (e telefono) al contatto: in Google, altrimenti nel foglio
+async function salvaNelContatto(c, nome, ind, telefono) {
+  const conG = c.google || [], g = conG.find(x => x.a === NEGOZIO) || conG[0], f = c.foglio || {};
+  const telNuovo = telefono && !c.telefono ? { telefono } : {};
+  if (g && g.indirizzi) return inGoogle('contatto_salva', g.a, { id: g.id, ...telNuovo, ...(ind ? { indirizzi: [...g.indirizzi, ind] } : {}) }, 'Contatto aggiornato in Google');
+  if (R.account.some(a => a.email === NEGOZIO && !a.errore))
+    return inGoogle('contatto_salva', NEGOZIO, { nome: f.nomeProprio || '', cognome: f.cognome || (f.nomeProprio ? '' : nome), telefono: telefono || c.telefono || '', mail: c.mail || '', indirizzi: [...indirizziDi(c), ...(ind ? [ind] : [])] }, 'Contatto salvato in Google');
+  const campo_ = ind && (ind.tipo === 'Consegna' ? 'consegna' : 'indirizzo');
+  if (campo_ && (campo_ === 'consegna' ? f.consegna : f.via)) { avvisa('Per un secondo indirizzo serve l’account Google del negozio: premi + Account nei Contatti.', true); return false; }
+  return fai('contatto_salva', { contatto: { riga: c.riga, id: c.id, era: c.chiave ? c.nome : '', eraTipo: c.chiave ? c.tipo : '', nome: f.nomeProprio || '', cognome: f.cognome || (f.nomeProprio ? '' : nome), telefono: telefono || c.telefono || '', tipo: 'cliente', mail: c.mail || '', indirizzo: f.via || '', citta: f.citta || '', consegna: f.consegna || '', note: f.note || '', ...(campo_ ? { [campo_]: ind.testo } : {}) } }, 'Contatto salvato');
+}
+const rigaIndirizzo = (x = { tipo: 'Consegna', testo: '' }) => `<div class="indirizzo"><select aria-label="Tipo di indirizzo">${['Consegna', 'Fatturazione', 'Altro'].map(t => `<option ${t === x.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select><input value="${esc(x.testo)}" aria-label="Indirizzo" placeholder="Via, numero, città"><button type="button" class="piatto" data-togli aria-label="Togli">✕</button></div>`;
+const bloccoIndirizzi = (titolo, l) => `<label>${titolo}</label><div id="indirizzi">${l.map(rigaIndirizzo).join('')}</div><button type="button" class="piatto" id="piu-indirizzo">+ Altro indirizzo</button>`;
+const leggiIndirizzi = form => [...form.querySelectorAll('#indirizzi .indirizzo')].map(r => ({ tipo: r.querySelector('select').value, testo: r.querySelector('input').value.trim() })).filter(x => x.testo);
+function attivaIndirizzi(form) {
+  const b = form.querySelector('#piu-indirizzo'), box = form.querySelector('#indirizzi');
+  if (!b) return;
+  b.onclick = () => { box.insertAdjacentHTML('beforeend', rigaIndirizzo()); box.lastElementChild.querySelector('input').focus(); };
+  box.onclick = ev => { const x = ev.target.closest('[data-togli]'); if (x) { x.parentElement.remove(); sporco = true; } };
+}
 const delContatto = nome => (norm(nome) && tuttiContatti().find(x => norm(x.nome) === norm(nome))) || {};
 function contatto(voce) {
   // di una voce solo Google si modifica il contatto Google
@@ -668,15 +698,31 @@ function contatto(voce) {
   modulo(nuovo ? 'Nuovo contatto' : c.nome, `<div class="due"><div>${campo('nome', 'Nome', c.nomeProprio)}</div><div>${campo('cognome', 'Cognome o ditta', c.cognome)}</div></div>`
     + `<div class="due"><div>${campo('telefono', 'Telefono', c.telefono, 'type="tel"')}</div><div>${scelta('tipo', 'È un', ['cliente', 'fornitore'], c.tipo || 'cliente')}</div></div>`
     + campo('mail', 'Mail', c.mail, mailBloccata ? 'readonly' : 'inputmode="email" autocapitalize="off"')
-    + `<div class="due"><div>${campo('indirizzo', 'Indirizzo', c.via)}</div><div>${campo('citta', 'Città', c.citta)}</div></div>`
-    + campo('consegna', 'Indirizzo di consegna (se diverso)', c.consegna) + area('note', 'Note', /^(cliente|fornitore)$/i.test(c.note || '') ? '' : c.note)
-    + (nuovo && R.account.length ? scelta('dove', 'Salva in', ['Foglio del negozio', ...R.account.filter(a => !a.errore).map(a => a.email)], 'Foglio del negozio') : '')
+    + `<div class="due"><div>${campo('indirizzo', 'Indirizzo di fatturazione', c.via)}</div><div>${campo('citta', 'Città', c.citta)}</div></div>`
+    + campo('consegna', 'Indirizzo di consegna (se diverso)', c.consegna)
+    + inG.flatMap(g => g.indirizzi || []).map(x => `<p><small>${esc(x.tipo)}: ${esc(x.testo)} (in Google)</small></p>`).join('')
+    + bloccoIndirizzi('Altri indirizzi', []) + area('note', 'Note', /^(cliente|fornitore)$/i.test(c.note || '') ? '' : c.note)
+    + (nuovo && R.account.length ? scelta('dove', 'Salva in', ['Foglio del negozio', ...R.account.filter(a => !a.errore).map(a => a.email)], NEGOZIO) : '')
     + inG.map((g, i) => `<div class="riga"><div class="corpo"><span class="tag ok">Google</span>${esc(g.a)}<small>${esc([g.nome, g.telefono, g.mail].filter(Boolean).join(' · '))}</small></div><div class="azioni"><button type="button" data-g="${i}">Modifica lì</button></div></div>`).join('')
     + (nuovo || !puo('modifica') ? '' : '<div class="fine"><button type="button" class="piatto" id="elimina">Elimina contatto</button></div>'),
-    'Salva', ({ dove, ...d }) => dove && dove !== 'Foglio del negozio'
-      ? inGoogle('contatto_salva', dove, { nome: d.nome, cognome: d.cognome, telefono: d.telefono, mail: d.mail, indirizzo: d.indirizzo, citta: d.citta, note: d.note }, 'Salvato in Google')
-      : fai('contatto_salva', { contatto: { ...d, ...chi } }, 'Contatto salvato'),
+    'Salva', async ({ dove, ...d }, f_) => {
+      const altri = leggiIndirizzi(f_), nome = [d.nome, d.cognome].filter(Boolean).join(' ').trim();
+      // i fornitori restano nel foglio del negozio: è da lì che partono le mail
+      if (dove && dove !== 'Foglio del negozio' && d.tipo !== 'fornitore') {
+        const indirizzi = [d.indirizzo && { tipo: 'Fatturazione', testo: [d.indirizzo, d.citta].filter(Boolean).join(', ') }, d.consegna && { tipo: 'Consegna', testo: d.consegna }, ...altri].filter(Boolean);
+        return inGoogle('contatto_salva', dove, { nome: d.nome, cognome: d.cognome, telefono: d.telefono, mail: d.mail, indirizzi, note: d.note }, 'Salvato in Google');
+      }
+      const ok = await fai('contatto_salva', { contatto: { ...d, ...chi } }, 'Contatto salvato');
+      if (ok && altri.length) {
+        const ora_ = delContatto(nome), g = (ora_.google || []).find(x => x.a === NEGOZIO) || (ora_.google || [])[0];
+        if (g && g.indirizzi) await inGoogle('contatto_salva', g.a, { id: g.id, indirizzi: [...g.indirizzi, ...altri] }, 'Indirizzi aggiunti in Google');
+        else if (R.account.some(a => a.email === NEGOZIO && !a.errore)) await inGoogle('contatto_salva', NEGOZIO, { nome: d.nome, cognome: d.cognome, telefono: d.telefono, mail: d.mail, indirizzi: [...indirizziDi(ora_), ...altri] }, 'Indirizzi salvati in Google');
+        else avvisa('Gli altri indirizzi si salvano in Google: premi + Account nei Contatti.', true);
+      }
+      return ok;
+    },
     form => {
+      attivaIndirizzi(form);
       form.querySelectorAll('[data-g]').forEach(x => x.onclick = () => contattoGoogle(inG[x.dataset.g]));
       const b = form.querySelector('#elimina');
       if (b) b.onclick = async () => {
@@ -979,21 +1025,84 @@ function merce(r) {
     'Salva', d => fai('merce_modifica', { riga: rifMerce(r), merce: d }, 'Magazzino aggiornato'));
 }
 const piuOre = (hm, n) => { const [h, m] = hm.split(':').map(Number); return h + n > 23 ? '23:59' : String(h + n).padStart(2, '0') + ':' + String(m).padStart(2, '0'); };
+const MOTIVI = ['Appuntamento in negozio', 'Rilievo misure', 'Consegna', 'Posa', 'Assistenza', 'A casa del cliente'];
+const fuoriNegozio = m => !!m && m !== MOTIVI[0];
+const rigaDi = (testo, chiave) => { const r = String(testo || '').split('\n').find(x => x.startsWith(chiave + ': ')); return r ? r.slice(chiave.length + 2).trim() : ''; };
 function appuntamento(e, bozzaEv = {}) {
-  const conOra = e && e.inizio.length > 10;
+  const conOra = e && e.inizio.length > 10, testo = e ? e.descrizione : '';
+  const [cliente, telefono] = rigaDi(testo, 'Cliente').split(' · ');
   const v = e ? {
-    titolo: e.titolo, data: dataDi(e.inizio), dalle: conOra ? ora(e.inizio) : '09:30', alle: conOra ? ora(e.fine) : '11:30', chi: e.chi[0] || '', luogo: e.luogo,
-    note: e.descrizione.split('\n').filter(r => !/^(aggiunto|modificato) da /i.test(r.trim())).join('\n'),
-  } : { ...bozzaEv, data: bozzaEv.data || isoOggi(), dalle: bozzaEv.dalle || '09:30', alle: bozzaEv.alle || piuOre(bozzaEv.dalle || '09:30', bozzaEv.dalle ? 1 : 2), chi: bozzaEv.chi || S.utente.nome };
-  modulo(e ? 'Modifica appuntamento' : 'Nuovo appuntamento', campo('titolo', 'Titolo (cliente + cosa)', v.titolo, 'required placeholder="es. Rossi sopralluogo"') + campo('data', 'Giorno', v.data, `type="date" required min="${isoOggi()}"`)
+    titolo: e.titolo, data: dataDi(e.inizio), dalle: conOra ? ora(e.inizio) : '09:30', alle: conOra ? ora(e.fine) : '11:30', chi: e.chi, luogo: e.luogo,
+    cliente: cliente || '', telefono: telefono || '', motivo: rigaDi(testo, 'Motivo'),
+    note: testo.split('\n').filter(r => !/^(aggiunto|modificato) da |^(cliente|motivo|chi ci va): /i.test(r.trim())).join('\n'),
+  } : { ...bozzaEv, data: bozzaEv.data || isoOggi(), dalle: bozzaEv.dalle || '09:30', alle: bozzaEv.alle || piuOre(bozzaEv.dalle || '09:30', bozzaEv.dalle ? 1 : 2), chi: [bozzaEv.chi || S.utente.nome], luogo: bozzaEv.luogo || bozzaEv.indirizzo || '' };
+  const spunta = (n, su) => `<label class="spunta"><input type="checkbox" name="chi" value="${esc(n)}" ${su ? 'checked' : ''}> ${esc(n)}</label>`;
+  const nomi = [...S.persone, ...v.chi.filter(n => n && !S.persone.includes(n))];
+  modulo(e ? 'Modifica appuntamento' : 'Nuovo appuntamento',
+    campoCerca('cliente', 'cliente', 'Cliente', v.cliente || '', 'data-con-nuovo')
+    + `<div id="nuovo-tel" hidden>${campo('telefono', 'Telefono del cliente', v.telefono || '', 'type="tel"')}</div>`
+    + scelta('motivo', 'Motivo (facoltativo)', ['', ...MOTIVI], v.motivo || '')
+    + campo('titolo', 'Titolo (cliente + cosa)', v.titolo, 'required placeholder="es. Rossi sopralluogo"') + campo('data', 'Giorno', v.data, `type="date" required min="${isoOggi()}"`)
     + `<div class="due"><div>${campo('dalle', 'Dalle', v.dalle, 'type="time" required')}</div><div>${campo('alle', 'Alle', v.alle, 'type="time" required')}</div></div>`
     + (!e && ((S.calendari || {}).personale || {}).scrive ? '<label for="c-cal">Salva in</label><select id="c-cal" name="cal"><option value="negozio">Calendario del negozio</option><option value="personale">Il mio personale (lo vedi solo tu)</option></select>' : '')
-    + scelta('chi', 'Chi ci va', ['', ...S.persone], v.chi) + campo('luogo', 'Indirizzo', v.luogo) + area('note', 'Note', v.note),
-    e ? 'Salva le modifiche' : 'Metti in calendario', d => {
+    + `<label>Chi ci va</label><div class="spunte">${nomi.map(n => spunta(n, v.chi.includes(n))).join('')}</div>`
+    + '<div class="aggiungi"><input id="altra" placeholder="Altra persona" aria-label="Altra persona"><button type="button" id="piu-persona">+ Aggiungi</button></div>'
+    + campo('luogo', 'Indirizzo', v.luogo, 'autocomplete="off"') + '<div class="spunte" id="suggeriti"></div>'
+    + '<div id="tipo-ind" hidden><label>Salvalo nel contatto come</label><div class="spunte"><label class="spunta"><input type="radio" name="tipoInd" value="Consegna"> Consegna</label><label class="spunta"><input type="radio" name="tipoInd" value="Fatturazione"> Fatturazione</label></div></div>'
+    + area('note', 'Note', v.note),
+    e ? 'Salva le modifiche' : 'Metti in calendario', async (d, form) => {
       if (d.alle <= d.dalle) { avvisa('L’ora di fine è prima dell’inizio', true); return false; }
-      const sovr = d.chi ? S.agenda.filter(x => (!e || x.id !== e.id) && x.inizio.length > 10 && dataDi(x.inizio) === d.data && x.chi.includes(d.chi) && ora(x.inizio) < d.alle && ora(x.fine) > d.dalle) : [];
-      if (sovr.length && !confirm(`${d.chi} ha già "${sovr[0].titolo}" in quell'orario. Salvo lo stesso?`)) return false;
-      return fai(e ? 'appuntamento_modifica' : 'appuntamento_nuovo', { evento: { ...d, id: e && e.id } }, e ? 'Appuntamento modificato' : 'Appuntamento in calendario');
+      const chi = [...form.querySelectorAll('[name=chi]:checked')].map(x => x.value);
+      const el = form.elements.cliente, nome = el.value.trim(), c = nome ? personaDi(el) : {}, nuovo = !!nome && !c.chiave;
+      const tel = d.telefono.trim(), luogo = d.luogo.trim();
+      if (nuovo && el.dataset.chiave === 'nuovo' && delContatto(nome).chiave && !tel) { avvisa('C’è già un contatto con questo nome: scrivi il telefono per distinguerli', true); return false; }
+      const daSalvare = !form.querySelector('#tipo-ind').hidden;
+      if (daSalvare && !d.tipoInd) { avvisa('Scegli se l’indirizzo è di consegna o di fatturazione', true); return false; }
+      for (const n of chi) {
+        const x = S.agenda.find(x => (!e || x.id !== e.id) && x.inizio.length > 10 && dataDi(x.inizio) === d.data && x.chi.includes(n) && ora(x.inizio) < d.alle && ora(x.fine) > d.dalle);
+        if (x && !confirm(`${n} ha già "${x.titolo}" in quell'orario. Salvo lo stesso?`)) return false;
+      }
+      const numero = tel || c.telefono || '';
+      const ok = await fai(e ? 'appuntamento_modifica' : 'appuntamento_nuovo', { evento: { titolo: d.titolo, data: d.data, dalle: d.dalle, alle: d.alle, cal: d.cal, note: d.note, luogo, motivo: d.motivo, chi, cliente: [nome, numero].filter(Boolean).join(' · '), id: e && e.id } }, e ? 'Appuntamento modificato' : 'Appuntamento in calendario');
+      // poi il contatto: l'appuntamento è già salvo anche se questo non riesce
+      if (ok && nome && (daSalvare || (nuovo && (el.dataset.chiave === 'nuovo' || tel)) || (!nuovo && tel && !c.telefono)))
+        await salvaNelContatto(c, nome, daSalvare ? { tipo: d.tipoInd, testo: luogo } : null, tel);
+      return ok;
+    },
+    form => {
+      const el = form.elements.cliente, luogo = form.elements.luogo, titolo = form.elements.titolo, motivo = form.elements.motivo;
+      let auto = '', autoInd = '';
+      const aggiorna_ = proponi_ => {
+        const nome = el.value.trim(), c = nome ? personaDi(el) : {}, miei = c.chiave ? indirizziDi(c) : [];
+        form.querySelector('#nuovo-tel').hidden = !nome || !!c.telefono;
+        luogo.required = fuoriNegozio(motivo.value);
+        form.querySelector('label[for=c-luogo]').textContent = luogo.required ? 'Indirizzo (serve)' : 'Indirizzo';
+        // l'indirizzo messo da me per un altro cliente non deve restare
+        if (autoInd && luogo.value === autoInd && !miei.some(x => x.testo === autoInd)) luogo.value = autoInd = '';
+        if (proponi_ && !luogo.value && luogo.required && miei.length) luogo.value = autoInd = (miei.find(x => x.tipo === 'Consegna') || miei[0]).testo;
+        form.querySelector('#suggeriti').innerHTML = miei.map(x => `<button type="button" data-ind="${esc(x.testo)}" class="${norm(x.testo) === norm(luogo.value) ? 'su' : ''}"><small>${esc(x.tipo)}</small> ${esc(x.testo)}</button>`).join('') + (miei.length ? '<button type="button" data-ind="">+ Altro indirizzo</button>' : '');
+        form.querySelector('#tipo-ind').hidden = !nome || !luogo.value.trim() || motivo.value === MOTIVI[0] || miei.some(x => norm(x.testo) === norm(luogo.value));
+        const t = [nome, motivo.value && motivo.value.toLowerCase()].filter(Boolean).join(' ');
+        if (!e && (!titolo.value || titolo.value === auto)) titolo.value = auto = t;
+      };
+      el.addEventListener('change', () => aggiorna_(true));
+      el.addEventListener('input', () => aggiorna_(false));
+      el.addEventListener('blur', () => aggiorna_(true));
+      motivo.onchange = () => aggiorna_(true);
+      luogo.oninput = () => aggiorna_(false);
+      form.querySelector('#suggeriti').onclick = ev => { const b = ev.target.closest('[data-ind]'); if (!b) return; luogo.value = b.dataset.ind; sporco = true; if (!b.dataset.ind) luogo.focus(); aggiorna_(false); };
+      const altra = form.querySelector('#altra');
+      const aggiungi_ = async () => {
+        const n = altra.value.replace(/[,\n]/g, ' ').trim().slice(0, 40);
+        if (!n) return;
+        const c = [...form.querySelectorAll('[name=chi]')].find(x => norm(x.value) === norm(n));
+        if (c) c.checked = true; else form.querySelector('.spunte').insertAdjacentHTML('beforeend', spunta(n, true));
+        altra.value = ''; sporco = true;
+        if (!c) await fai('persona_nuova', { nome: n });
+      };
+      form.querySelector('#piu-persona').onclick = aggiungi_;
+      altra.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); aggiungi_(); } };
+      aggiorna_(!e);
     });
 }
 function evento(e) {
