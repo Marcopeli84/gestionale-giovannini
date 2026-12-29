@@ -537,10 +537,10 @@ function assistenza(a) {
   const puoRinviare = puo('invio') && a.stato === 'inviata';
   const f0 = S.fornitori.find(f => norm(f.nome) === norm(a.fornitore));
   const testo = `Buongiorno,\n\nsegnaliamo un problema sull'ordine per il cliente ${a.cliente}:\n\n${a.descrizione}\n\nIn allegato le foto. Potete farci sapere come procedere e i tempi per il ricambio?\n\nGrazie,\n${S.utente.nome} - Giovannini Arredamenti`;
-  apri(a.cliente + ' · assistenza', `<p><span class="tag">${esc(a.stato)}</span> ${esc(a.descrizione)}<br><small>Aperta da ${esc(a.da)} il ${esc(giorno(a.creata))}${a.inviata ? ' · inviata il ' + esc(giorno(a.inviata)) + ' a ' + esc(a.email) : ''}</small></p>
+  apri(a.cliente + ' · assistenza', `<p><span class="tag">${esc(a.stato)}</span> ${esc(a.descrizione)}<br><small>Aperta da ${esc(a.da)} il ${esc(giorno(a.creata))}${a.inviata ? ' · inviata il ' + esc(giorno(a.inviata)) + ' a ' + esc(a.email) : ''}${a.inviata && f0 && norm(f0.email) !== norm(a.email) ? '<br>Ora nei contatti: ' + esc(f0.email || 'nessuna mail') : ''}</small></p>
     <div class="foto">${a.foto ? '<button type="button" id="vedi">Vedi le foto</button>' : '<small>Nessuna foto</small>'}</div>
     ${puoRinviare ? '<div class="fine"><button type="button" id="cambia">Mail sbagliata? Cambia e rinvia</button></div>' : ''}
-    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campo('fornitore', 'Fornitore', a.fornitore, 'list="forn" required')}<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>${campo('email', 'Mail del fornitore', a.email || (f0 || {}).email, 'type="email" required')}${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div></form>` : ''}
+    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campo('fornitore', 'Fornitore', a.fornitore, 'list="forn" required')}<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>${campo('email', 'Mail del fornitore', f0 ? f0.email : a.email, 'type="email" required')}${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div></form>` : ''}
     ${puo('modifica') ? '<div class="fine"><button type="button" id="ritocca">Modifica o aggiungi foto</button></div>' : ''}
     ${puo('modifica') && a.stato !== 'risolta' ? `<div class="fine">${a.stato === 'da inviare' ? '' : '<button data-a="ass-arrivato" data-id="' + esc(a.id) + '">Ricambio arrivato</button>'}<button data-a="ass-risolta" data-id="${esc(a.id)}">Risolta</button></div>` : ''}`, f => {
     const ritocca = f.querySelector('#ritocca');
@@ -566,7 +566,7 @@ function assistenza(a) {
         } catch (e) {}
       };
       if (puoInviare) controlla();
-      form.elements.fornitore.onchange = () => { const x = S.fornitori.find(y => norm(y.nome) === norm(form.elements.fornitore.value)); if (x && x.email) form.elements.email.value = x.email; };
+      form.elements.fornitore.onchange = () => { const x = S.fornitori.find(y => norm(y.nome) === norm(form.elements.fornitore.value)); if (x) form.elements.email.value = x.email || ''; };
       form.onsubmit = async ev => {
         ev.preventDefault();
         const d = Object.fromEntries(new FormData(form));
@@ -666,7 +666,7 @@ function inviaPreventivo(q) {
   const testo = `Buongiorno,\n\nin allegato il preventivo.\nRestiamo a disposizione per qualsiasi chiarimento.\n\nCordiali saluti\n${S.utente.nome}\nGiovannini Arredamenti\nTangenziale Sud 50, Vercelli - Tel. 0161 392726`;
   apri('Invia preventivo', `<form><p><small>Allegato: ${esc((q.nomeFile || q.cliente) + '.pdf')}</small></p>`
     + `<label for="c-contatto">Contatto in rubrica</label><select id="c-contatto" name="contatto"><option value="">${esc(nuovo)}</option>${nomi.map(n => `<option value="${esc(n)}" ${primo && primo.nome === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
-    + campo('email', 'Mail del cliente', q.mail || (primo && primo.mail) || '', 'type="email" required autocomplete="off"')
+    + campo('email', 'Mail del cliente', (primo && primo.mail) || q.mail || '', 'type="email" required autocomplete="off"')
     + campo('oggetto', 'Oggetto', 'Preventivo Giovannini Arredamenti', 'required') + area('testo', 'Testo', testo, 'required rows="9"')
     + '<div class="fine"><button class="primo">Invia</button></div></form>', f => {
     const form = f.querySelector('form'), el = form.elements;
