@@ -341,7 +341,12 @@ const VISTE = {
     return testa('Preventivi', 'nuovo-preventivo', '+ Preventivo') + barra()
       + `<div class="filtri">${[['da inviare', 'Da inviare'], ['inviato', 'Inviati'], ['accettato', 'Accettati'], ['rifiutato', 'Rifiutati']].map(([v, t]) => `<button data-a="filtro" data-id="${v}" class="${st === v ? 'su' : ''}">${t} ${n(v)}</button>`).join('')}</div><div id="lista">${LISTE.preventivi()}</div>`;
   },
-  contatti() { return `<div class="testa"><h1>Contatti</h1></div>` + barra() + `<div id="lista">${LISTE.contatti()}</div>`; },
+  contatti() {
+    return testa('Contatti', 'contatto-nuovo', '+ Contatto') + barra()
+      + `<div class="filtri">${[['', 'Tutti'], ['cliente', 'Clienti'], ['fornitore', 'Fornitori']].map(([v, n]) => `<button data-a="filtro" data-id="${v}" class="${filtro === v ? 'su' : ''}">${n}</button>`).join('')}</div>`
+      + '<p><small>Archivio: foglio «Gestione clienti/fornitori» del negozio (giovannini.arredamenti@gmail.com). La rubrica Google non è ancora collegata.</small></p>'
+      + `<div id="lista">${LISTE.contatti()}</div>`;
+  },
   altro() {
     const voce = (t, a) => `<div class="riga"><div class="corpo" data-a="${a[0]}" data-id="${a[1] || ''}"><b>${t}</b></div></div>`;
     return `<div class="testa"><h1>Altro</h1></div>` + blocco('Sezioni', [voce('Assistenze', ['vai', 'assistenze']), voce('Preventivi', ['vai', 'preventivi']), voce('Contatti', ['vai', 'contatti']), ...(puo('intermittenti') ? [voce('Intermittenti', ['vai', 'intermittenti'])] : []), voce('Aggiorna i dati', ['aggiorna']), voce('Calendari', ['cal-aiuto']), voce('Esci da questo dispositivo', ['esci'])], '')
@@ -378,10 +383,8 @@ const LISTE = {
         <div class="azioni">${puo('modifica') ? `<button class="primo" data-a="consegnato" data-id="${r.riga}">Consegnato</button><button data-a="manca" data-id="${r.riga}">Manca qualcosa</button>` : ''}</div></div>`), '')).join('') || blocco('Merce', [], 'Magazzino vuoto.')}</div>`;
   },
   contatti() {
-    const q = norm(cerca), l = S.contatti.filter(c => norm(c.nome + ' ' + c.telefono + ' ' + c.note).includes(q));
-    const forn = puo('invio') ? S.fornitori.filter(f => norm(f.nome + ' ' + (f.email || '')).includes(q)).sort((a, b) => a.nome.localeCompare(b.nome)) : [];
-    return (forn.length ? blocco('Mail dei fornitori', forn.map(f => `<div class="riga"><div class="corpo"><b>${esc(f.nome)}</b><small>${esc(f.email || 'mail mancante')}</small></div><div class="azioni"><button data-a="forn-mail" data-id="${esc(f.nome)}">Cambia mail</button></div></div>`), '') : '')
-      + blocco(`${l.length} contatti`, l.slice(0, 80).map(c => `<div class="riga"><div class="corpo"><b>${esc(c.nome)}</b><small>${esc([c.telefono, c.mail, c.indirizzo, c.note].filter(Boolean).join(' · '))}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}</div></div>`), 'Nessun contatto.');
+    const q = norm(cerca), l = tuttiContatti().filter(c => (!filtro || c.tipo === filtro) && norm([c.nome, c.telefono, c.mail, c.note].join(' ')).includes(q));
+    return blocco(l.length === 1 ? '1 contatto' : `${l.length} contatti`, l.slice(0, 80).map(c => `<div class="riga"><div class="corpo"${puo('modifica') ? ` data-a="contatto" data-id="${esc(c.chiave)}"` : ''}>${c.tipo === 'fornitore' ? '<span class="tag ambra">fornitore</span>' : ''}<b>${esc(c.nome)}</b><small>${esc([c.telefono, c.mail, c.indirizzo, /^(cliente|fornitore)$/i.test(c.note) ? '' : c.note].filter(Boolean).join(' · ') || 'solo il nome')}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}${puo('modifica') ? `<button data-a="contatto" data-id="${esc(c.chiave)}">Modifica</button>` : ''}</div></div>`), 'Nessun contatto.', l.length > 80 ? '<p><small>Ne vedi 80: usa la ricerca per gli altri.</small></p>' : '');
   },
 };
 const testa = (t, a, b) => `<div class="testa"><h1>${t}</h1>${puo('modifica') ? `<button class="legno" data-a="${a}">${b}</button>` : ''}</div>`;
@@ -434,7 +437,7 @@ const campo = (n, etichetta, val = '', extra = '') => `<label for="c-${n}">${eti
 const area = (n, etichetta, val = '', extra = '') => `<label for="c-${n}">${etichetta}</label><textarea id="c-${n}" name="${n}" ${extra}>${esc(val)}</textarea>`;
 const scelta = (n, etichetta, voci, val) => `<label for="c-${n}">${etichetta}</label><select id="c-${n}" name="${n}">${voci.map(v => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(NOMI_FASE[v] || v || '—')}</option>`).join('')}</select>`;
 function clienti() {
-  const n = new Set([...S.contatti.map(c => c.nome), ...S.pratiche.map(p => p.cliente), ...S.magazzino.map(r => r.Cliente)].filter(Boolean));
+  const n = new Set([...S.contatti.filter(c => c.tipo !== 'fornitore').map(c => c.nome), ...S.pratiche.map(p => p.cliente), ...S.magazzino.map(r => r.Cliente)].filter(Boolean));
   return `<datalist id="clienti">${[...n].map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
 }
 const campoCliente = (val, n = 'cliente') => campo(n, 'Cliente', val, 'list="clienti" required autocomplete="off"') + clienti();
@@ -461,6 +464,33 @@ function chiediData(titolo, fatto) {
   });
 }
 
+const delContatto = nome => S.contatti.find(x => norm(x.nome) === norm(nome)) || {};
+// la rubrica, più i fornitori di cui c'è solo la mail
+function tuttiContatti() {
+  const l = S.contatti.map(c => ({ ...c, tipo: c.tipo || 'cliente', chiave: String(c.riga) }));
+  for (const f of S.fornitori) if (f.nome && !l.some(c => norm(c.nome) === norm(f.nome))) l.push({ nome: f.nome, cognome: f.nome, mail: f.email || '', telefono: '', indirizzo: '', note: '', tipo: 'fornitore', chiave: 'f:' + f.nome });
+  return l.sort((a, b) => a.nome.localeCompare(b.nome));
+}
+function contatto(c) {
+  const nuovo = !c.nome, chi = { riga: c.riga, id: c.id, era: c.nome || '', eraTipo: nuovo ? '' : c.tipo };
+  const mailBloccata = c.tipo === 'fornitore' && !puo('invio');
+  modulo(nuovo ? 'Nuovo contatto' : c.nome, `<div class="due"><div>${campo('nome', 'Nome', c.nomeProprio)}</div><div>${campo('cognome', 'Cognome o ditta', c.cognome)}</div></div>`
+    + `<div class="due"><div>${campo('telefono', 'Telefono', c.telefono, 'type="tel"')}</div><div>${scelta('tipo', 'È un', ['cliente', 'fornitore'], c.tipo || 'cliente')}</div></div>`
+    + campo('mail', 'Mail', c.mail, mailBloccata ? 'readonly' : 'inputmode="email" autocapitalize="off"')
+    + `<div class="due"><div>${campo('indirizzo', 'Indirizzo', c.via)}</div><div>${campo('citta', 'Città', c.citta)}</div></div>`
+    + campo('consegna', 'Indirizzo di consegna (se diverso)', c.consegna) + area('note', 'Note', /^(cliente|fornitore)$/i.test(c.note || '') ? '' : c.note)
+    + (nuovo || !puo('modifica') ? '' : '<div class="fine"><button type="button" class="piatto" id="elimina">Elimina contatto</button></div>'),
+    'Salva', d => fai('contatto_salva', { contatto: { ...d, ...chi } }, 'Contatto salvato'),
+    form => {
+      const b = form.querySelector('#elimina');
+      if (b) b.onclick = async () => {
+        if (!confirm(`Elimino «${c.nome}» dai contatti?`)) return;
+        b.disabled = true;
+        if (await fai('contatto_elimina', { contatto: chi }, 'Contatto eliminato')) chiudi(); else b.disabled = false;
+      };
+    });
+}
+
 function pratica(p = {}, avviso) {
   const nuovo = !p.id, nid = nuovo ? nuovoNid('P') : undefined;
   const colle = nuovo ? '' : [
@@ -471,9 +501,22 @@ function pratica(p = {}, avviso) {
   modulo(nuovo ? 'Nuova pratica' : p.cliente, (avviso ? `<div class="banda">${esc(avviso)}</div>` : '') + campoCliente(p.cliente) + campo('titolo', 'Lavoro (es. cucina)', p.titolo)
     + `<div class="due"><div>${scelta('fase', 'Fase', FASI, p.fase || 'appuntamento')}</div><div>${scelta('chi', 'Chi fa la prossima azione', S.persone, p.chi || S.utente.nome)}</div></div>`
     + campo('prossima', 'Prossima azione', p.prossima, 'placeholder="es. prendere le misure"') + campo('entro', 'Entro il', p.entro, 'type="date"')
-    + `<div class="due"><div>${campo('telefono', 'Telefono', p.telefono, 'type="tel"')}</div><div>${campo('indirizzo', 'Indirizzo', p.indirizzo)}</div></div>` + area('note', 'Note', p.note) + colle,
+    + `<div class="due"><div>${campo('telefono', 'Telefono', delContatto(p.cliente).telefono || p.telefono, 'type="tel"')}</div><div>${campo('indirizzo', 'Indirizzo', delContatto(p.cliente).indirizzo || p.indirizzo)}</div></div>`
+    + '<p id="dai-contatti" hidden><small>Questi dati vengono dai Contatti: si cambiano lì.</small></p>' + area('note', 'Note', p.note) + colle,
     'Salva', d => fai('pratica_salva', { pratica: { id: p.id, nid, ...d } }, 'Pratica salvata'),
-    form => { form.elements.cliente.onchange = () => { const c = S.contatti.find(x => x.nome === form.elements.cliente.value); if (c) { form.elements.telefono.value ||= c.telefono; form.elements.indirizzo.value ||= c.indirizzo; } }; });
+    form => {
+      const riempi = () => {
+        const c = delContatto(form.elements.cliente.value);
+        for (const k of ['telefono', 'indirizzo']) {
+          const el = form.elements[k];
+          if (c[k]) el.value = c[k]; else if (el.readOnly) el.value = '';
+          el.readOnly = !!c[k];
+        }
+        form.querySelector('#dai-contatti').hidden = !(c.telefono || c.indirizzo);
+      };
+      form.elements.cliente.onchange = riempi;
+      riempi();
+    });
 }
 
 async function riduci(file) {       // foto a 1600 px per spedirle in fretta
@@ -538,6 +581,7 @@ function assistenza(a) {
   const f0 = S.fornitori.find(f => norm(f.nome) === norm(a.fornitore));
   const testo = `Buongiorno,\n\nsegnaliamo un problema sull'ordine per il cliente ${a.cliente}:\n\n${a.descrizione}\n\nIn allegato le foto. Potete farci sapere come procedere e i tempi per il ricambio?\n\nGrazie,\n${S.utente.nome} - Giovannini Arredamenti`;
   apri(a.cliente + ' · assistenza', `<p><span class="tag">${esc(a.stato)}</span> ${esc(a.descrizione)}<br><small>Aperta da ${esc(a.da)} il ${esc(giorno(a.creata))}${a.inviata ? ' · inviata il ' + esc(giorno(a.inviata)) + ' a ' + esc(a.email) : ''}${a.inviata && f0 && norm(f0.email) !== norm(a.email) ? '<br>Ora nei contatti: ' + esc(f0.email || 'nessuna mail') : ''}</small></p>
+    ${delContatto(a.fornitore).telefono ? `<div class="fine"><button type="button" data-a="chiama" data-id="${esc(delContatto(a.fornitore).telefono)}">Chiama ${esc(a.fornitore)}</button></div>` : ''}
     <div class="foto">${a.foto ? '<button type="button" id="vedi">Vedi le foto</button>' : '<small>Nessuna foto</small>'}</div>
     ${puoRinviare ? '<div class="fine"><button type="button" id="cambia">Mail sbagliata? Cambia e rinvia</button></div>' : ''}
     ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campo('fornitore', 'Fornitore', a.fornitore, 'list="forn" required')}<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>${campo('email', 'Mail del fornitore', f0 ? f0.email : a.email, 'type="email" required')}${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div></form>` : ''}
@@ -895,11 +939,8 @@ const AZIONI = {
   'nuova-assistenza': id => { const p = id ? trova('pratiche', id) : null; nuovaAssistenza(p ? { cliente: p.cliente, praticaId: p.id } : {}); },
   'apri-assistenza': id => assistenza(trova('assistenze', id)),
   'ass-invia': id => assistenza(trova('assistenze', id)),
-  'forn-mail': nome => {
-    const f = S.fornitori.find(x => x.nome === nome) || {};
-    modulo('Mail di ' + nome, campo('email', 'Mail del fornitore', f.email, 'type="email"') + '<p><small>Lascia vuoto per cancellarla.</small></p>', 'Salva',
-      d => fai('fornitore_salva', { nome, email: d.email }, 'Mail del fornitore salvata'));
-  },
+  'contatto-nuovo': () => contatto({ tipo: filtro === 'fornitore' ? 'fornitore' : 'cliente' }),
+  contatto: id => contatto(tuttiContatti().find(c => c.chiave === id) || {}),
   'ass-arrivato': async id => { if (await fai('assistenza_stato', { id, stato: 'arrivato' }, 'Ricambio arrivato')) chiudi(); },
   'ass-risolta': async id => { if (await fai('assistenza_stato', { id, stato: 'risolta' }, 'Assistenza chiusa')) chiudi(); },
   'nuovo-ordine': id => ordine({ praticaId: id || '' }),

@@ -127,3 +127,5 @@ button.voce{display:block;width:100%;text-align:left;background:var(--cbg);borde
 }
 .mini{position:relative;display:inline-block;margin:6px 6px 0 0}.mini img{display:block}
 .mini button{position:absolute;top:-8px;right:-8px;width:32px;height:32px;min-height:0;padding:0;border-radius:50%}
+
+input[readonly]{background:var(--bg);color:var(--tenue)}
