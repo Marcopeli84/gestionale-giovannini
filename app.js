@@ -548,6 +548,7 @@ function apri(titolo, html, pronto) {
   f.querySelectorAll('[data-cerca]').forEach(el => { mostraScelto(el); caricaRubrica(600000); });
 }
 function chiudi() {
+  if (registratore && registratore.nelFoglio) fermaRegistrazione();
   $('#foglio').hidden = true; $('#foglio').innerHTML = ''; sporco = false;
   // il passo indietro parte dopo, così se si apre subito un'altra finestra non la chiude
   setTimeout(() => { if (!aperto() && voce) { voce = false; ignora = true; history.back(); } }, 0);
@@ -1092,7 +1093,34 @@ function preventivo(q = {}) {
 function arrivo(o = {}) {
   modulo('Arrivo merce', campoCliente(o.cliente, 'Cliente') + campoFornitore(o.fornitore, 'Fornitore') + campo('NColli', 'Colli', o.colli, 'inputmode="numeric"')
     + campo('Ambiente', 'Ambiente (cucina, camera…)', o.ambiente) + campo('Riferimento', 'Riferimento', o.riferimento) + campo('Descrizione', 'Descrizione', o.descrizione) + campo('Ubicazione', 'Dove l’hai messo', o.ubicazione) + campo('Note', 'Note', o.note),
-    'Registra arrivo', d => fai('merce_arrivo', { merce: d, ordineId: o.id }, 'Arrivo registrato'));
+    'Registra arrivo', d => fai('merce_arrivo', { merce: d, ordineId: o.id }, 'Arrivo registrato'), dettaArrivo);
+}
+const CAMPI_VOCE = { cliente: 'Cliente', fornitore: 'Fornitore', colli: 'NColli', ambiente: 'Ambiente', riferimento: 'Riferimento', descrizione: 'Descrizione', ubicazione: 'Ubicazione', note: 'Note' };
+function dettaArrivo(form) {
+  const fine = form.querySelector('.fine'); if (!fine) return;   // sola lettura
+  fine.insertAdjacentHTML('beforebegin', '<p class="sentito"><small></small></p><div class="fine"><button type="button" id="detta">🎤 Detta l’arrivo</button></div>');
+  const b = form.querySelector('#detta'), ok = fine.querySelector('.primo'), dice = form.querySelector('.sentito small');
+  b.onclick = () => registra(su => {
+    ok.disabled = su; b.classList.toggle('registra', su); b.textContent = su ? '⏹ Ho finito' : '🎤 Detta l’arrivo';
+    dice.textContent = su ? 'Ti ascolto: di’ cliente, fornitore, colli e dove l’hai messo.' : '';
+  }, async audio => {
+    if (!form.isConnected) return;
+    ok.disabled = b.disabled = true; dice.textContent = 'Sto capendo…';
+    try {
+      const j = await chiama('capisci', { audio, solo: 'arrivo', contesto: contesto() });
+      if (!form.isConnected) return;
+      if (!j.ok) { dice.textContent = j.errore || 'Non ho capito: riprova.'; return; }
+      let messi = 0;
+      for (const [k, nome] of Object.entries(CAMPI_VOCE)) {
+        const el = form.elements[nome], v = String((j.campi || {})[k] || '').trim();
+        if (!el || !v) continue;
+        el.value = v; messi++; sporco = true;
+        if (el.dataset.cerca) { delete el.dataset.chiave; mostraScelto(el); }
+      }
+      dice.textContent = messi ? `Ho capito: «${j.testo}». Controlla e tocca Registra arrivo.` : `Ho sentito «${j.testo}», ma non ho trovato dati da inserire: riprova.`;
+    } catch (e) { if (e.message !== 'accesso') dice.textContent = navigator.onLine ? 'Non riesco a capire adesso: riprova.' : 'Per la voce serve il segnale: scrivi a mano.'; }
+    finally { ok.disabled = b.disabled = false; }
+  }, true);
 }
 const rifMerce = r => ({ riga: r.riga, id: r.ID, cliente: r.Cliente });
 function merce(r) {
@@ -1290,29 +1318,36 @@ function proponi({ azione, campi: c, testo, risposta }) {
   apri('Risposta', `<p><small>«${esc(testo)}»</small></p><p style="white-space:pre-wrap">${esc(risposta || 'Non ho una risposta.')}</p>`);
 }
 function fermaRegistrazione() { if (registratore && registratore.state === 'recording') registratore.stop(); }
-async function microfono() {
+// segna(true/false) mostra lo stato sul tasto che ha avviato la registrazione
+async function registra(segna, finito, nelFoglio) {
   if (registratore) return fermaRegistrazione();
   if (!navigator.mediaDevices || !window.MediaRecorder) return avvisa('Questo dispositivo non permette di registrare: scrivi la frase.', true);
   let flusso;
   try { flusso = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch (e) { return avvisa('Non ho il permesso di usare il microfono.', true); }
   const pezzi = [], rec = new MediaRecorder(flusso);
-  registratore = rec;
+  rec.nelFoglio = nelFoglio; registratore = rec;
   const limite = setTimeout(fermaRegistrazione, 60000);
   rec.ondataavailable = ev => ev.data.size && pezzi.push(ev.data);
   rec.onstop = async () => {
     clearTimeout(limite); flusso.getTracks().forEach(t => t.stop()); registratore = null;
-    if ($('#mic')) { $('#mic').classList.remove('registra'); $('#mic').textContent = '🎤'; }
-    attesa('');
+    segna(false);
     const blob = new Blob(pezzi, { type: rec.mimeType || 'audio/webm' });
     if (blob.size < 1500) return avvisa('Registrazione troppo breve.', true);
     const dati = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.readAsDataURL(blob); });
-    capisci({ audio: { dati, tipo: blob.type } });
+    finito({ dati, tipo: blob.type });
   };
   rec.start();
-  segnaRegistra();
+  segna(true);
 }
-function segnaRegistra() { const m = $('#mic'); if (m) { m.classList.add('registra'); m.textContent = '⏹'; attesa('Sto ascoltando… tocca ⏹ quando hai finito'); } }
+function microfono() {
+  return registra(su => {
+    if (su) return segnaRegistra();
+    if ($('#mic')) { $('#mic').classList.remove('registra'); $('#mic').textContent = '🎤'; }
+    attesa('');
+  }, audio => capisci({ audio }));
+}
+function segnaRegistra() { if (registratore && registratore.nelFoglio) return; const m = $('#mic'); if (m) { m.classList.add('registra'); m.textContent = '⏹'; attesa('Sto ascoltando… tocca ⏹ quando hai finito'); } }
 function collegaParla() {
   $('#mic').onclick = microfono;
   $('#frase').oninput = () => bozza = $('#frase').value;
