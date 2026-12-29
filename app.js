@@ -379,7 +379,9 @@ const LISTE = {
   },
   contatti() {
     const q = norm(cerca), l = S.contatti.filter(c => norm(c.nome + ' ' + c.telefono + ' ' + c.note).includes(q));
-    return blocco(`${l.length} contatti`, l.slice(0, 80).map(c => `<div class="riga"><div class="corpo"><b>${esc(c.nome)}</b><small>${esc([c.telefono, c.mail, c.indirizzo, c.note].filter(Boolean).join(' · '))}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}</div></div>`), 'Nessun contatto.');
+    const forn = puo('invio') ? S.fornitori.filter(f => norm(f.nome + ' ' + (f.email || '')).includes(q)).sort((a, b) => a.nome.localeCompare(b.nome)) : [];
+    return (forn.length ? blocco('Mail dei fornitori', forn.map(f => `<div class="riga"><div class="corpo"><b>${esc(f.nome)}</b><small>${esc(f.email || 'mail mancante')}</small></div><div class="azioni"><button data-a="forn-mail" data-id="${esc(f.nome)}">Cambia mail</button></div></div>`), '') : '')
+      + blocco(`${l.length} contatti`, l.slice(0, 80).map(c => `<div class="riga"><div class="corpo"><b>${esc(c.nome)}</b><small>${esc([c.telefono, c.mail, c.indirizzo, c.note].filter(Boolean).join(' · '))}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}</div></div>`), 'Nessun contatto.');
   },
 };
 const testa = (t, a, b) => `<div class="testa"><h1>${t}</h1>${puo('modifica') ? `<button class="legno" data-a="${a}">${b}</button>` : ''}</div>`;
@@ -481,15 +483,19 @@ async function riduci(file) {       // foto a 1600 px per spedirle in fretta
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.82).split(',')[1];
 }
+// miniatura con la ✕ per toglierla
+const miniatura = (dati, id = '') => `<span class="mini" data-id="${esc(id)}"><img alt="foto" src="data:image/jpeg;base64,${esc(dati)}"><button type="button" aria-label="Togli la foto">✕</button></span>`;
 function nuovaAssistenza(base = {}) {
-  const foto = [];
+  const foto = [], togli = new Set();
+  const vecchie = String(base.foto || '').split(',').map(x => x.trim()).filter(Boolean);
   const nuovoIdAss = base.id || nuovoNid('A');
   modulo(base.id ? 'Modifica assistenza' : 'Nuova assistenza', campoCliente(base.cliente) + area('descrizione', 'Cosa è successo', base.descrizione, 'required placeholder="es. anta rigata, va riordinata"')
-    + `<label>${base.id ? 'Aggiungi foto' : 'Foto'}</label><input type="file" id="scatta" accept="image/*" multiple><div class="foto"></div>`
+    + (vecchie.length ? '<label>Foto salvate (✕ per togliere, poi Salva)</label><div class="foto" id="salvate"><small>Carico le foto…</small></div>' : '')
+    + `<label>${base.id ? 'Aggiungi foto' : 'Foto'}</label><input type="file" id="scatta" accept="image/*" multiple><div class="foto" id="nuove"></div>`
     + campo('fornitore', 'Fornitore (se lo sai)', base.fornitore, 'list="forn"') + `<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>`,
     'Salva', async d => {
       const id = nuovoIdAss, marca = Date.now().toString(36);
-      const dati = { assistenza: { id, praticaId: base.praticaId || '', ...(base.id ? { modifica: true } : {}), ...d }, file: foto.map((x, i) => ({ nome: `foto-${id}-${marca}-${i + 1}.jpg`, tipo: 'image/jpeg', dati: x })) };
+      const dati = { assistenza: { id, praticaId: base.praticaId || '', ...(base.id ? { modifica: true } : {}), ...(togli.size ? { togli: [...togli] } : {}), ...d }, file: foto.map((x, i) => ({ nome: `foto-${id}-${marca}-${i + 1}.jpg`, tipo: 'image/jpeg', dati: x })) };
       try { await coda.metti({ k: id + marca, azione: 'assistenza_salva', dati }); }   // prima sul telefono, poi spedisco
       catch (e) { return fai('assistenza_salva', dati, 'Assistenza salvata'); }
       inCoda++; chiudi();
@@ -500,24 +506,47 @@ function nuovaAssistenza(base = {}) {
     form => {
       form.querySelector('#scatta').onchange = async ev => {
         for (const f of [...ev.target.files].slice(0, 8 - foto.length)) {
-          try { const b = await riduci(f); foto.push(b); sporco = true; form.querySelector('.foto').insertAdjacentHTML('beforeend', `<img alt="" src="data:image/jpeg;base64,${b}">`); }
+          try { const b = await riduci(f); foto.push(b); sporco = true; form.querySelector('#nuove').insertAdjacentHTML('beforeend', miniatura(b)); }
           catch (e) { avvisa('Foto non leggibile', true); }
         }
         ev.target.value = '';
       };
+      const nuove = form.querySelector('#nuove'), salvate = form.querySelector('#salvate');
+      nuove.onclick = ev => {
+        const m = ev.target.closest('button') && ev.target.closest('.mini');
+        if (!m) return;
+        foto.splice([...nuove.children].indexOf(m), 1); m.remove();
+      };
+      if (!salvate) return;
+      salvate.onclick = ev => {
+        const m = ev.target.closest('button') && ev.target.closest('.mini');
+        if (m) { togli.add(m.dataset.id); sporco = true; m.remove(); }
+      };
+      (async () => {
+        try {
+          const j = await chiama('foto', { id: base.id });
+          // le foto arrivano nello stesso ordine degli identificativi: se non tornano, non faccio togliere nulla
+          if (!j.ok || j.file.length !== vecchie.length) throw new Error();
+          salvate.innerHTML = j.file.map((x, i) => miniatura(x.dati, vecchie[i])).join('');
+        } catch (e) { salvate.innerHTML = '<small>Non riesco a scaricare le foto salvate: riprova con il segnale.</small>'; }
+      })();
     });
 }
 function assistenza(a) {
   const puoInviare = puo('invio') && a.stato === 'da inviare';
+  const puoRinviare = puo('invio') && a.stato === 'inviata';
   const f0 = S.fornitori.find(f => norm(f.nome) === norm(a.fornitore));
   const testo = `Buongiorno,\n\nsegnaliamo un problema sull'ordine per il cliente ${a.cliente}:\n\n${a.descrizione}\n\nIn allegato le foto. Potete farci sapere come procedere e i tempi per il ricambio?\n\nGrazie,\n${S.utente.nome} - Giovannini Arredamenti`;
   apri(a.cliente + ' · assistenza', `<p><span class="tag">${esc(a.stato)}</span> ${esc(a.descrizione)}<br><small>Aperta da ${esc(a.da)} il ${esc(giorno(a.creata))}${a.inviata ? ' · inviata il ' + esc(giorno(a.inviata)) + ' a ' + esc(a.email) : ''}</small></p>
     <div class="foto">${a.foto ? '<button type="button" id="vedi">Vedi le foto</button>' : '<small>Nessuna foto</small>'}</div>
-    ${puoInviare ? `<form><h2>Mail al fornitore</h2>${campo('fornitore', 'Fornitore', a.fornitore, 'list="forn" required')}<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>${campo('email', 'Mail del fornitore', a.email || (f0 || {}).email, 'type="email" required')}${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}<div class="fine"><button class="primo">Invia la mail da info@</button></div></form>` : ''}
+    ${puoRinviare ? '<div class="fine"><button type="button" id="cambia">Mail sbagliata? Cambia e rinvia</button></div>' : ''}
+    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campo('fornitore', 'Fornitore', a.fornitore, 'list="forn" required')}<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>${campo('email', 'Mail del fornitore', a.email || (f0 || {}).email, 'type="email" required')}${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div></form>` : ''}
     ${puo('modifica') ? '<div class="fine"><button type="button" id="ritocca">Modifica o aggiungi foto</button></div>' : ''}
     ${puo('modifica') && a.stato !== 'risolta' ? `<div class="fine">${a.stato === 'da inviare' ? '' : '<button data-a="ass-arrivato" data-id="' + esc(a.id) + '">Ricambio arrivato</button>'}<button data-a="ass-risolta" data-id="${esc(a.id)}">Risolta</button></div>` : ''}`, f => {
     const ritocca = f.querySelector('#ritocca');
-    if (ritocca) ritocca.onclick = () => nuovaAssistenza({ id: a.id, cliente: a.cliente, descrizione: a.descrizione, fornitore: a.fornitore, praticaId: a.praticaId });
+    if (ritocca) ritocca.onclick = () => nuovaAssistenza({ id: a.id, cliente: a.cliente, descrizione: a.descrizione, fornitore: a.fornitore, praticaId: a.praticaId, foto: a.foto });
+    const cambia = f.querySelector('#cambia');
+    if (cambia) cambia.onclick = () => { cambia.parentElement.remove(); form.hidden = false; form.elements.email.select(); };
     const vedi = f.querySelector('#vedi');
     if (vedi) vedi.onclick = async () => {
       vedi.disabled = true;
@@ -536,14 +565,15 @@ function assistenza(a) {
           if (n && n.stato !== 'da inviare' && form.isConnected) { assistenza(n); avvisa('Questa richiesta è già stata inviata', true); }
         } catch (e) {}
       };
-      controlla();
+      if (puoInviare) controlla();
       form.elements.fornitore.onchange = () => { const x = S.fornitori.find(y => norm(y.nome) === norm(form.elements.fornitore.value)); if (x && x.email) form.elements.email.value = x.email; };
       form.onsubmit = async ev => {
         ev.preventDefault();
         const d = Object.fromEntries(new FormData(form));
-        if (!confirm(`Invio la mail a ${d.email}?`)) return;
+        if (puoRinviare) d.rinvia = true;
+        if (!confirm(`${puoRinviare ? 'Rinvio' : 'Invio'} la mail a ${d.email}?`)) return;
         const b = form.querySelector('.primo'); b.disabled = true;
-        if (await fai('assistenza_invia', { id: a.id, ...d }, 'Mail inviata a ' + d.email)) chiudi(); else { b.disabled = false; controlla(); }
+        if (await fai('assistenza_invia', { id: a.id, ...d }, 'Mail inviata a ' + d.email)) chiudi(); else { b.disabled = false; if (puoInviare) controlla(); }
       };
     }
   });
@@ -865,6 +895,11 @@ const AZIONI = {
   'nuova-assistenza': id => { const p = id ? trova('pratiche', id) : null; nuovaAssistenza(p ? { cliente: p.cliente, praticaId: p.id } : {}); },
   'apri-assistenza': id => assistenza(trova('assistenze', id)),
   'ass-invia': id => assistenza(trova('assistenze', id)),
+  'forn-mail': nome => {
+    const f = S.fornitori.find(x => x.nome === nome) || {};
+    modulo('Mail di ' + nome, campo('email', 'Mail del fornitore', f.email, 'type="email"') + '<p><small>Lascia vuoto per cancellarla.</small></p>', 'Salva',
+      d => fai('fornitore_salva', { nome, email: d.email }, 'Mail del fornitore salvata'));
+  },
   'ass-arrivato': async id => { if (await fai('assistenza_stato', { id, stato: 'arrivato' }, 'Ricambio arrivato')) chiudi(); },
   'ass-risolta': async id => { if (await fai('assistenza_stato', { id, stato: 'risolta' }, 'Assistenza chiusa')) chiudi(); },
   'nuovo-ordine': id => ordine({ praticaId: id || '' }),

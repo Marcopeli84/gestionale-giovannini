@@ -125,3 +125,5 @@ button.voce{display:block;width:100%;text-align:left;background:var(--cbg);borde
   .gsett .gtesta{width:100%}
   .settimana button.voce{font-size:13px;padding:4px 6px}
 }
+.mini{position:relative;display:inline-block;margin:6px 6px 0 0}.mini img{display:block}
+.mini button{position:absolute;top:-8px;right:-8px;width:32px;height:32px;min-height:0;padding:0;border-radius:50%}
