@@ -1367,7 +1367,18 @@ function rileggi() {
 document.addEventListener('visibilitychange', rileggi);
 addEventListener('focus', rileggi);   // sul PC si passa da una finestra all'altra senza nascondere la pagina
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // quando esce una versione nuova la pagina si ricarica da sola, ma mai mentre si sta compilando
+  const gia = !!navigator.serviceWorker.controller;
+  let nuova = false;
+  const ricarica = () => { if (nuova && !aperto() && !occupato) { nuova = false; location.reload(); } };
+  navigator.serviceWorker.register('sw.js').then(r => {
+    const cerca_ = () => { if (!document.hidden) { ricarica(); r.update().catch(() => {}); } };
+    document.addEventListener('visibilitychange', cerca_);
+    addEventListener('focus', cerca_);
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (gia) { nuova = true; ricarica(); } });
+}
 disegna();
 (async () => {
   const appenaEntrato = await ritornoGoogle();
