@@ -488,12 +488,24 @@ const LISTE = {
   },
   contatti() {
     const q = norm(cerca), l = tuttiContatti().filter(c => (!filtro || c.tipo === filtro) && c.testo.includes(q));
-    return blocco(l.length === 1 ? '1 contatto' : `${l.length} contatti`, l.slice(0, 80).map(c => {
-      const apribile = puo('modifica') ? ` data-a="contatto" data-id="${esc(c.chiave)}"` : '';
-      return `<div class="riga"><div class="corpo"${apribile}>${c.tipo === 'fornitore' ? '<span class="tag ambra">fornitore</span>' : ''}${c.google.length ? '<span class="tag ok">Google</span>' : ''}<b>${esc(c.nome)}</b><small>${esc([c.telefono, c.mail, c.indirizzo, /^(cliente|fornitore)$/i.test(c.note) ? '' : c.note].filter(Boolean).join(' · ') || 'solo il nome')}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}${apribile ? `<button${apribile}>Modifica</button>` : ''}</div></div>`;
-    }), 'Nessun contatto.', l.length > 80 ? '<p><small>Ne vedi 80: usa la ricerca per gli altri.</small></p>' : '');
+    const gruppi = new Map();
+    for (const c of l) { const k = lettera(c.nome); (gruppi.get(k) || gruppi.set(k, []).get(k)).push(c); }
+    // lettere in ordine; numeri e simboli in fondo. Mentre si cerca i gruppi sono già aperti
+    const chiavi = [...gruppi.keys()].sort((a, b) => (a === '#') - (b === '#') || a.localeCompare(b));
+    const gruppo = k => {
+      const su = q ? true : aperte.has(k), righe = gruppi.get(k);
+      return `<button class="capo" data-a="lettera" data-id="${k}" aria-expanded="${su}"><span>${su ? '▾' : '▸'}</span><b>${k === '#' ? 'Numeri e simboli' : k}</b><small>${righe.length}</small></button>`
+        + (su ? righe.map(rigaContatto).join('') : '');
+    };
+    return `<section class="scheda rubrica"><h2>${l.length === 1 ? '1 contatto' : `${l.length} contatti`}</h2>${chiavi.map(gruppo).join('') || '<div class="vuoto">Nessun contatto.</div>'}</section>`;
   },
 };
+const lettera = nome => { const x = String(nome || '').trim().charAt(0).normalize('NFD').charAt(0).toUpperCase(); return /[A-Z]/.test(x) ? x : '#'; };
+const aperte = new Set();   // lettere aperte in rubrica
+function rigaContatto(c) {
+  const apribile = puo('modifica') ? ` data-a="contatto" data-id="${esc(c.chiave)}"` : '';
+  return `<div class="riga"><div class="corpo"${apribile}><b>${esc(c.nome)}</b>${c.tipo === 'fornitore' ? ' <span class="tag ambra">fornitore</span>' : ''}<small>${esc([c.telefono, c.mail, c.indirizzo, /^(cliente|fornitore)$/i.test(c.note) ? '' : c.note].filter(Boolean).join(' · ') || 'solo il nome')}</small></div><div class="azioni">${c.telefono ? `<button data-a="chiama" data-id="${esc(c.telefono)}">Chiama</button>` : ''}${c.mail ? `<button data-a="scrivi" data-id="${esc(c.mail)}">Mail</button>` : ''}${c.indirizzo ? `<button data-a="mappa" data-id="${esc(c.indirizzo)}">Mappa</button>` : ''}${apribile ? `<button${apribile}>Modifica</button>` : ''}</div></div>`;
+}
 const testa = (t, a, b) => `<div class="testa"><h1>${t}</h1>${puo('modifica') ? `<button class="legno" data-a="${a}">${b}</button>` : ''}</div>`;
 const barra = () => `<input class="cerca" id="cerca" type="search" placeholder="Cerca…" value="${esc(cerca)}">`;
 
@@ -1133,6 +1145,7 @@ const AZIONI = {
   'contatto-nuovo': () => contatto({ tipo: filtro === 'fornitore' ? 'fornitore' : 'cliente' }),
   contatto: id => contatto(tuttiContatti().find(c => c.chiave === id) || {}),
   'google-account': () => vaiGoogle('account'),
+  lettera: k => { if (cerca) return; aperte.has(k) ? aperte.delete(k) : aperte.add(k); $('#lista').innerHTML = LISTE.contatti(); },
   'google-gestisci': () => gestisciAccount(),
   'ass-arrivato': async id => { if (await fai('assistenza_stato', { id, stato: 'arrivato' }, 'Ricambio arrivato')) chiudi(); },
   'ass-risolta': async id => { if (await fai('assistenza_stato', { id, stato: 'risolta' }, 'Assistenza chiusa')) chiudi(); },

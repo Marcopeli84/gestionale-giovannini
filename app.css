@@ -157,4 +157,9 @@ input[readonly]{background:var(--bg);color:var(--tenue)}
 }
 .testa h1{margin-right:auto}
 @media (min-width:900px){.cella{min-height:max(76px,calc((100vh - 320px) / 6))}}
+.scheda.rubrica{display:block}
+.rubrica .capo{display:flex;align-items:center;gap:10px;width:100%;border:0;border-top:1px solid var(--linea);border-radius:0;background:none;text-align:left;padding:10px 4px;min-height:46px}
+.rubrica .capo b{font-size:18px}
+.rubrica .capo small{margin-left:auto;color:var(--tenue)}
+.scheda.rubrica>.riga{border:0;border-top:1px solid var(--linea);border-radius:0;padding:8px 4px 8px 28px}
 
