@@ -522,6 +522,7 @@ function apri(titolo, html, pronto) {
   f.hidden = false;
   if (!voce) { history.pushState({ foglio: 1 }, ''); voce = true; }
   if (pronto) pronto(f);
+  f.querySelectorAll('[data-cerca]').forEach(el => { mostraScelto(el); caricaRubrica(600000); });
 }
 function chiudi() {
   $('#foglio').hidden = true; $('#foglio').innerHTML = ''; sporco = false;
@@ -540,41 +541,47 @@ document.addEventListener('input', ev => { if (ev.target.closest('#foglio form')
 const campo = (n, etichetta, val = '', extra = '') => `<label for="c-${n}">${etichetta}</label><input id="c-${n}" name="${n}" value="${esc(val)}" ${extra}>`;
 const area = (n, etichetta, val = '', extra = '') => `<label for="c-${n}">${etichetta}</label><textarea id="c-${n}" name="${n}" ${extra}>${esc(val)}</textarea>`;
 const scelta = (n, etichetta, voci, val) => `<label for="c-${n}">${etichetta}</label><select id="c-${n}" name="${n}">${voci.map(v => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(NOMI_FASE[v] || v || '—')}</option>`).join('')}</select>`;
-// campo cliente: si scrive nome o numero e si tocca la persona nell'elenco (i suggerimenti del telefono erano inaffidabili)
-const campoCliente = (val, n = 'cliente') => campo(n, 'Cliente', val, 'data-cliente required autocomplete="off" placeholder="Cerca per nome o numero"')
+// campi cliente e fornitore: si scrive nome, numero o mail e si tocca la voce nell'elenco (i suggerimenti del telefono erano inaffidabili)
+const campoCerca = (tipo, n, etichetta, val, extra = '') => campo(n, etichetta, val, `data-cerca="${tipo}" autocomplete="off" placeholder="Cerca per nome, numero o mail" ${extra}`)
   + '<div class="proposte" hidden></div><p class="scelto" hidden></p>';
-// i contatti, più i nomi già usati in pratiche e magazzino ma non ancora in rubrica
-function persone() {
-  const l = tuttiContatti().filter(c => c.tipo !== 'fornitore'), visti = new Set(tuttiContatti().map(c => norm(c.nome)));
-  for (const n of [...S.pratiche.map(p => p.cliente), ...S.magazzino.map(r => r.Cliente)]) if (n && !visti.has(norm(n))) { visti.add(norm(n)); l.push({ nome: String(n), testo: norm(n), telefono: '', indirizzo: '', chiave: '' }); }
+const campoCliente = (val, n = 'cliente') => campoCerca('cliente', n, 'Cliente', val, 'required');
+const campoFornitore = (val, n = 'fornitore', extra = '', etichetta = 'Fornitore') => campoCerca('fornitore', n, etichetta, val, extra);
+// i contatti, più i nomi già usati ma non ancora in rubrica
+function persone(tipo) {
+  const tutti = tuttiContatti(), visti = new Set(tutti.map(c => norm(c.nome))), noti = new Set(S.fornitori.map(f => norm(f.nome)));
+  const l = tutti.filter(c => tipo === 'fornitore' ? c.tipo !== 'cliente' || noti.has(norm(c.nome)) : c.tipo !== 'fornitore')
+    .map(c => ({ ...c, prima: tipo === 'fornitore' && (c.tipo === 'fornitore' || noti.has(norm(c.nome))) ? 0 : 1 }));
+  const usati = tipo === 'fornitore' ? [...S.ordini.map(o => o.fornitore), ...S.assistenze.map(a => a.fornitore), ...S.magazzino.map(r => r.Fornitore)] : [...S.pratiche.map(p => p.cliente), ...S.magazzino.map(r => r.Cliente)];
+  for (const n of usati) if (n && !visti.has(norm(n))) { visti.add(norm(n)); l.push({ nome: String(n), testo: norm(n), telefono: '', indirizzo: '', mail: '', chiave: '', prima: tipo === 'fornitore' ? 0 : 1 }); }
   return l;
 }
-function cercaPersone(q) {
+function cercaPersone(q, tipo) {
   const parole = norm(q).split(' ').filter(Boolean), cifre = String(q).replace(/\D/g, '');
   const peso = c => norm(c.nome).startsWith(parole[0]) ? 0 : norm(c.nome).split(' ').some(x => x.startsWith(parole[0])) ? 1 : 2;
-  return persone().filter(c => parole.length && (parole.every(x => c.testo.includes(x)) || (cifre.length >= 3 && String(c.telefono).replace(/\D/g, '').includes(cifre))))
-    .sort((a, b) => peso(a) - peso(b) || a.nome.localeCompare(b.nome));
+  return persone(tipo).filter(c => parole.length && (parole.every(x => c.testo.includes(x)) || (cifre.length >= 3 && String(c.telefono).replace(/\D/g, '').includes(cifre))))
+    .sort((a, b) => a.prima - b.prima || peso(a) - peso(b) || a.nome.localeCompare(b.nome));
 }
+const dettagli = (c, tipo) => (tipo === 'fornitore' ? [c.mail, c.telefono] : [c.telefono, c.indirizzo]).filter(Boolean).join(' · ');
 // la persona toccata nell'elenco (due omonimi restano distinti); altrimenti la prima con quel nome
 const personaDi = el => tuttiContatti().find(c => c.chiave === el.dataset.chiave && norm(c.nome) === norm(el.value)) || delContatto(el.value);
 function mostraScelto(el) {
   const riga = el.parentElement.querySelector(`#${el.id} + .proposte + .scelto`), c = personaDi(el);
-  const testo = [c.telefono, c.indirizzo].filter(Boolean).join(' · ') || (el.value.trim() && !persone().some(x => norm(x.nome) === norm(el.value)) ? 'Non è nei contatti: salvo solo il nome.' : '');
+  const testo = dettagli(c, el.dataset.cerca) || (el.value.trim() && !persone(el.dataset.cerca).some(x => norm(x.nome) === norm(el.value)) ? 'Non è nei contatti: salvo solo il nome.' : '');
   riga.textContent = testo; riga.hidden = !testo;
 }
 function mostraProposte(el) {
-  const box = el.nextElementSibling, l = cercaPersone(el.value);
-  box.innerHTML = l.slice(0, 8).map(c => `<button type="button" data-nome="${esc(c.nome)}" data-chiave="${esc(c.chiave)}"><b>${esc(c.nome)}</b><small>${esc([c.telefono, c.indirizzo].filter(Boolean).join(' · '))}</small></button>`).join('')
+  const box = el.nextElementSibling, l = cercaPersone(el.value, el.dataset.cerca);
+  box.innerHTML = l.slice(0, 8).map(c => `<button type="button" data-nome="${esc(c.nome)}" data-chiave="${esc(c.chiave)}"><b>${esc(c.nome)}</b><small>${esc(dettagli(c, el.dataset.cerca))}</small></button>`).join('')
     + (l.length > 8 ? `<small>Altri ${l.length - 8}: scrivi qualche lettera in più.</small>` : '')
     + (!l.length && el.value.trim() ? '<small>Nessun contatto trovato: resta il nome che scrivi.</small>' : '');
   box.hidden = !box.innerHTML;
   el.parentElement.querySelector(`#${el.id} + .proposte + .scelto`).hidden = true;
 }
 const chiudiProposte = el => { el.nextElementSibling.hidden = true; mostraScelto(el); };
-document.addEventListener('input', ev => { if (ev.target.matches('[data-cliente]')) { delete ev.target.dataset.chiave; mostraProposte(ev.target); } });
-document.addEventListener('focusout', ev => { if (ev.target.matches('[data-cliente]')) chiudiProposte(ev.target); });
+document.addEventListener('input', ev => { if (ev.target.matches('[data-cerca]')) { delete ev.target.dataset.chiave; mostraProposte(ev.target); } });
+document.addEventListener('focusout', ev => { if (ev.target.matches('[data-cerca]')) chiudiProposte(ev.target); });
 document.addEventListener('keydown', ev => {
-  if (ev.key !== 'Enter' || !ev.target.matches('[data-cliente]') || ev.target.nextElementSibling.hidden) return;
+  if (ev.key !== 'Enter' || !ev.target.matches('[data-cerca]') || ev.target.nextElementSibling.hidden) return;
   ev.preventDefault();
   const primo = ev.target.nextElementSibling.querySelector('button');
   if (primo) primo.click(); else chiudiProposte(ev.target);
@@ -599,7 +606,6 @@ function modulo(titolo, campi, bottone, salva, pronto) {
       if (ok) chiudi();
     };
     if (pronto) pronto(form);
-    form.querySelectorAll('[data-cliente]').forEach(el => { mostraScelto(el); caricaRubrica(600000); });
   });
 }
 function chiediData(titolo, fatto) {
@@ -710,7 +716,7 @@ function nuovaAssistenza(base = {}) {
   modulo(base.id ? 'Modifica assistenza' : 'Nuova assistenza', campoCliente(base.cliente) + area('descrizione', 'Cosa è successo', base.descrizione, 'required placeholder="es. anta rigata, va riordinata"')
     + (vecchie.length ? '<label>Foto salvate (✕ per togliere, poi Salva)</label><div class="foto" id="salvate"><small>Carico le foto…</small></div>' : '')
     + `<label>${base.id ? 'Aggiungi foto' : 'Foto'}</label><input type="file" id="scatta" accept="image/*" multiple><div class="foto" id="nuove"></div>`
-    + campo('fornitore', 'Fornitore (se lo sai)', base.fornitore, 'list="forn"') + `<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>`,
+    + campoFornitore(base.fornitore, 'fornitore', '', 'Fornitore (se lo sai)'),
     'Salva', async d => {
       const id = nuovoIdAss, marca = Date.now().toString(36);
       const dati = { assistenza: { id, praticaId: base.praticaId || '', ...(base.id ? { modifica: true } : {}), ...(togli.size ? { togli: [...togli] } : {}), ...d }, file: foto.map((x, i) => ({ nome: `foto-${id}-${marca}-${i + 1}.jpg`, tipo: 'image/jpeg', dati: x })) };
@@ -759,7 +765,7 @@ function assistenza(a) {
     ${delContatto(a.fornitore).telefono ? `<div class="fine"><button type="button" data-a="chiama" data-id="${esc(delContatto(a.fornitore).telefono)}">Chiama ${esc(a.fornitore)}</button></div>` : ''}
     <div class="foto">${a.foto ? '<button type="button" id="vedi">Vedi le foto</button>' : '<small>Nessuna foto</small>'}</div>
     ${puoRinviare ? '<div class="fine"><button type="button" id="cambia">Mail sbagliata? Cambia e rinvia</button></div>' : ''}
-    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campo('fornitore', 'Fornitore', a.fornitore, 'list="forn" required')}<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>${campo('email', 'Mail del fornitore', f0 ? f0.email : a.email, 'type="email" required')}${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div></form>` : ''}
+    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campoFornitore(a.fornitore, 'fornitore', 'required')}${campo('email', 'Mail del fornitore', (f0 && f0.email) || delContatto(a.fornitore).mail || a.email, 'type="email" required')}${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div></form>` : ''}
     ${puo('modifica') ? '<div class="fine"><button type="button" id="ritocca">Modifica o aggiungi foto</button></div>' : ''}
     ${puo('modifica') && a.stato !== 'risolta' ? `<div class="fine">${a.stato === 'da inviare' ? '' : '<button data-a="ass-arrivato" data-id="' + esc(a.id) + '">Ricambio arrivato</button>'}<button data-a="ass-risolta" data-id="${esc(a.id)}">Risolta</button></div>` : ''}`, f => {
     const ritocca = f.querySelector('#ritocca');
@@ -785,7 +791,13 @@ function assistenza(a) {
         } catch (e) {}
       };
       if (puoInviare) controlla();
-      form.elements.fornitore.onchange = () => { const x = S.fornitori.find(y => norm(y.nome) === norm(form.elements.fornitore.value)); if (x) form.elements.email.value = x.email || ''; };
+      // la mail segue il fornitore scelto: mai lasciare quella proposta per un altro
+      let proposta = form.elements.email.value;
+      form.elements.fornitore.onchange = () => {
+        const el = form.elements.fornitore, x = S.fornitori.find(y => norm(y.nome) === norm(el.value)), mail = (x && x.email) || personaDi(el).mail || '';
+        if (mail || form.elements.email.value === proposta) form.elements.email.value = mail;
+        proposta = mail;
+      };
       form.onsubmit = async ev => {
         ev.preventDefault();
         const d = Object.fromEntries(new FormData(form));
@@ -800,7 +812,7 @@ function assistenza(a) {
 function ordine(o = {}) {
   const nid = o.id ? undefined : nuovoNid('O');
   const p = S.pratiche.find(x => x.id === o.praticaId) || {};
-  modulo(o.id ? 'Ordine' : 'Nuovo ordine', campoCliente(o.cliente || p.cliente) + campo('fornitore', 'Fornitore', o.fornitore, 'required list="forn"') + `<datalist id="forn">${S.fornitori.map(f => `<option value="${esc(f.nome)}">`).join('')}</datalist>`
+  modulo(o.id ? 'Ordine' : 'Nuovo ordine', campoCliente(o.cliente || p.cliente) + campoFornitore(o.fornitore, 'fornitore', 'required')
     + area('descrizione', 'Cosa', o.descrizione) + `<div class="due"><div>${scelta('stato', 'Stato', ['da ordinare', 'ordinato', 'arrivato', 'annullato'], o.stato || 'da ordinare')}</div><div>${campo('entro', 'Da fare / atteso entro', o.entro || isoOggi(), 'type="date" required')}</div></div>` + scelta('chi', 'Chi se ne occupa', S.persone, o.chi || S.utente.nome),
     'Salva', d => fai('ordine_salva', { ordine: { id: o.id, nid, praticaId: o.praticaId || '', ...d } }, 'Ordine salvato'));
 }
@@ -941,13 +953,13 @@ function preventivo(q = {}) {
     });
 }
 function arrivo(o = {}) {
-  modulo('Arrivo merce', campoCliente(o.cliente, 'Cliente') + `<div class="due"><div>${campo('Fornitore', 'Fornitore', o.fornitore)}</div><div>${campo('NColli', 'Colli', o.colli, 'inputmode="numeric"')}</div></div>`
+  modulo('Arrivo merce', campoCliente(o.cliente, 'Cliente') + campoFornitore(o.fornitore, 'Fornitore') + campo('NColli', 'Colli', o.colli, 'inputmode="numeric"')
     + campo('Ambiente', 'Ambiente (cucina, camera…)', o.ambiente) + campo('Riferimento', 'Riferimento', o.riferimento) + campo('Descrizione', 'Descrizione', o.descrizione) + campo('Ubicazione', 'Dove l’hai messo', o.ubicazione) + campo('Note', 'Note', o.note),
     'Registra arrivo', d => fai('merce_arrivo', { merce: d, ordineId: o.id }, 'Arrivo registrato'));
 }
 const rifMerce = r => ({ riga: r.riga, id: r.ID, cliente: r.Cliente });
 function merce(r) {
-  modulo('Merce in magazzino', campoCliente(r.Cliente, 'Cliente') + `<div class="due"><div>${campo('Fornitore', 'Fornitore', r.Fornitore)}</div><div>${campo('NColli', 'Colli', r.NColli, 'inputmode="numeric"')}</div></div>`
+  modulo('Merce in magazzino', campoCliente(r.Cliente, 'Cliente') + campoFornitore(r.Fornitore, 'Fornitore') + campo('NColli', 'Colli', r.NColli, 'inputmode="numeric"')
     + campo('Ambiente', 'Ambiente', r.Ambiente) + campo('Riferimento', 'Riferimento', r.Riferimento) + campo('Descrizione', 'Descrizione', r.Descrizione) + campo('Ubicazione', 'Dove si trova', r.Ubicazione) + campo('Note', 'Note', r.Note),
     'Salva', d => fai('merce_modifica', { riga: rifMerce(r), merce: d }, 'Magazzino aggiornato'));
 }
