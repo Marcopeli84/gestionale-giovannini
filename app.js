@@ -491,7 +491,7 @@ const LISTE = {
     const ordini = S.ordini.filter(o => ordineAperto(o) && norm(o.cliente + ' ' + o.fornitore).includes(q));
     return blocco('Ordini in corso', ordini.map(o => `<div class="riga"><div class="corpo" data-a="apri-ordine" data-id="${esc(o.id)}"><span class="tag">${esc(o.stato)}</span><b>${esc(o.cliente)}</b> ${esc(o.fornitore)}<small>${esc(o.descrizione)} · ${esc(giorno(o.entro))}</small></div>${puo('modifica') ? `<div class="azioni"><button data-a="${o.stato === 'da ordinare' ? 'ord-ordinato' : 'ord-arrivato'}" data-id="${esc(o.id)}">${o.stato === 'da ordinare' ? 'Ordinato' : 'Arrivato'}</button></div>` : ''}</div>`), 'Nessun ordine aperto.', puo('modifica') ? '<button class="piatto" data-a="nuovo-ordine">+ Ordine</button>' : '')
       + `<div class="colonne">${Object.keys(per).sort((a, b) => a.localeCompare(b)).map(c => blocco(esc(c), per[c].map(r => `<div class="riga"><div class="corpo" data-a="apri-merce" data-id="${r.riga}"><b>${esc(r.Ambiente || r.Riferimento || r.Descrizione || 'Merce')}</b><small>${esc([r.Fornitore, r.NColli && r.NColli + ' colli', r.DataArrivo && 'arrivo ' + r.DataArrivo, r.Ubicazione, r.DataConsegnaPrevista && 'consegna ' + r.DataConsegnaPrevista, r.Note].filter(Boolean).join(' · '))}</small></div>
-        <div class="azioni">${puo('modifica') ? `<button class="primo" data-a="consegnato" data-id="${r.riga}">Consegnato</button><button data-a="manca" data-id="${r.riga}">Manca qualcosa</button>` : ''}</div></div>`), '')).join('') || blocco('Merce', [], 'Magazzino vuoto.')}</div>`;
+        <div class="azioni">${puo('modifica') ? `<button class="primo" data-a="consegnato" data-id="${r.riga}">Consegnato</button><button data-a="manca" data-id="${r.riga}">Manca qualcosa</button><button data-a="apri-merce" data-id="${r.riga}">Modifica</button><button data-a="merce-elimina" data-id="${r.riga}">Elimina</button>` : ''}</div></div>`), '')).join('') || blocco('Merce', [], 'Magazzino vuoto.')}</div>`;
   },
   contatti() {
     const q = norm(cerca), l = tuttiContatti().filter(c => (!filtro || c.tipo === filtro) && c.testo.includes(q));
@@ -1394,6 +1394,13 @@ const AZIONI = {
     const a = trova('assistenze', id);
     if (!confirm(`Elimino l’assistenza di ${a.cliente} («${a.descrizione.slice(0, 60)}»)?`)) return;
     if (await fai('assistenza_elimina', { id }, 'Assistenza eliminata')) chiudi();
+  },
+  'merce-elimina': async id => {
+    const r = S.magazzino.find(x => String(x.riga) === id);
+    if (!r) return;
+    const cosa = [r.Fornitore, r.Ambiente || r.Riferimento || r.Descrizione, r.NColli && r.NColli + ' colli'].filter(Boolean).join(' · ');
+    if (!confirm(`Elimino dal magazzino la merce di ${r.Cliente}${cosa ? ' (' + cosa + ')' : ''}? Non si può annullare.`)) return;
+    await fai('merce_elimina', { riga: rifMerce(r) }, 'Merce eliminata');
   },
   'nuovo-ordine': id => ordine({ praticaId: id || '' }),
   'apri-ordine': id => ordine(trova('ordini', id)),
