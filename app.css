@@ -138,3 +138,23 @@ input[readonly]{background:var(--bg);color:var(--tenue)}
 .proposte button small{color:var(--tenue)}
 .proposte>small{display:block;padding:8px 12px;color:var(--tenue)}
 .scelto{margin:4px 0 0;font-size:13px;color:var(--tenue)}
+
+/* PC e tablet: si usa tutta la larghezza */
+@media (min-width:700px){
+  main{max-width:none;margin:0 0 0 178px}
+  .colonne{grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr))}
+  /* elenchi: le voci affiancate, quante ce ne stanno */
+  .scheda{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:8px;align-content:start}
+  .scheda>*{grid-column:1/-1}
+  .scheda>.riga{grid-column:auto;border:1px solid var(--linea);border-radius:12px;padding:10px 12px;align-content:center}
+  .scheda>.riga.tardi{margin:0;padding:10px 12px}
+  .scheda>.piatto{justify-self:start}
+  .parla input,.cerca input{min-height:48px}
+}
+@media (min-width:1100px){
+  .casa{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr)}
+  .casa>.solo-grande{display:contents}
+}
+.testa h1{margin-right:auto}
+@media (min-width:900px){.cella{min-height:max(76px,calc((100vh - 320px) / 6))}}
+

@@ -398,7 +398,7 @@ const VISTE = {
     ${puo('modifica') ? `<form class="parla" id="parla"><input id="frase" autocomplete="off" enterkeyhint="send" placeholder="Scrivi o detta cosa fare…" value="${esc(bozza)}"><button type="button" id="mic" aria-label="Detta a voce">🎤</button><button class="primo" aria-label="Invia">➤</button></form>
     <div class="rapide solo-piccolo"><button data-a="nuova-assistenza">📷 Assistenza</button><button data-a="nuovo-appuntamento">📅 Appuntamento</button><button data-a="arrivo">📦 Arrivo merce</button>${puo('intermittenti') ? '<button data-a="intermittente">👷 Intermittente</button>' : '<button data-a="nuova-pratica">📁 Pratica</button>'}</div>` : ''}
     <div class="conta">${conta(nCons, 'consegne 7 gg', 'agenda')}${conta(nAss, 'assistenze', 'assistenze')}${conta(nArr, 'in arrivo', 'magazzino')}${puo('preventivi') ? conta(nPrev, 'preventivi', 'preventivi') : conta(S.pratiche.filter(p => p.fase !== 'chiuso').length, 'pratiche', 'pratiche')}</div>
-    <div class="colonne">${blocco(tutto ? 'Tutte le attività' : 'Da fare oggi', [...fare.filter(x => x.quando < oggi).map(rigaFare), ...ev.map(e => rigaEvento(e)), ...fare.filter(x => x.quando >= oggi).map(rigaFare)], 'Niente in sospeso.', `<button class="piatto" data-a="tutto">${tutto ? 'Mostra solo oggi' : 'Mostra tutte le attività'}</button>`)}
+    <div class="colonne casa">${blocco(tutto ? 'Tutte le attività' : 'Da fare oggi', [...fare.filter(x => x.quando < oggi).map(rigaFare), ...ev.map(e => rigaEvento(e)), ...fare.filter(x => x.quando >= oggi).map(rigaFare)], 'Niente in sospeso.', `<button class="piatto" data-a="tutto">${tutto ? 'Mostra solo oggi' : 'Mostra tutte le attività'}</button>`)}
     <div class="solo-grande">${blocco('Da fare in ufficio', ufficio, 'Niente in attesa.')}${blocco('Pratiche', fasi.map(x => `<div class="riga"><div class="corpo" data-a="fase" data-id="${x.f}">${esc(NOMI_FASE[x.f] || x.f)}</div><span class="tag">${x.n}</span></div>`), 'Nessuna pratica aperta.')}</div></div>`;
   },
   pratiche() {
@@ -430,11 +430,14 @@ const VISTE = {
       + blocco('Passate e annullate', passate.map(riga), 'Nessuna.') + '</div>';
   },
   assistenze() {
-    const ordine = ['da inviare', 'arrivato', 'inviata', 'in arrivo', 'risolta'];
-    return testa('Assistenze', 'nuova-assistenza', '+ Assistenza') + ordine.map(st => {
+    // su PC e tablet: una colonna per stato, sempre visibile; sul telefono solo quelle con qualcosa dentro
+    const stati = ['da inviare', 'inviata', 'in arrivo', 'arrivato', 'risolta'], fissi = ['da inviare', 'inviata', 'arrivato'];
+    return testa('Assistenze', 'nuova-assistenza', '+ Assistenza') + '<div class="colonne">' + stati.map(st => {
       const l = S.assistenze.filter(a => a.stato === st).slice(st === 'risolta' ? -10 : 0);
-      return l.length ? blocco(st, l.map(a => `<div class="riga"><div class="corpo" data-a="apri-assistenza" data-id="${esc(a.id)}"><b>${esc(a.cliente)}</b> ${a.foto ? '📷' : ''}<small>${esc(a.descrizione)}${a.fornitore ? ' · ' + esc(a.fornitore) : ''}</small></div></div>`), '') : '';
-    }).join('') + (S.assistenze.length ? '' : blocco('Assistenze', [], 'Nessuna assistenza.'));
+      if (!l.length && !fissi.includes(st)) return '';
+      const b = blocco(st, l.map(a => `<div class="riga"><div class="corpo" data-a="apri-assistenza" data-id="${esc(a.id)}"><b>${esc(a.cliente)}</b> ${a.foto ? '📷' : ''}<small>${esc(a.descrizione)}${a.fornitore ? ' · ' + esc(a.fornitore) : ''}</small><small>${esc(a.inviata ? 'inviata ' + giorno(a.inviata) : 'aperta ' + giorno(a.creata))}${a.da ? ' · ' + esc(a.da) : ''}</small></div></div>`), 'Nessuna.');
+      return l.length ? b : `<div class="solo-grande">${b}</div>`;
+    }).join('') + '</div>' + (S.assistenze.length ? '' : '<div class="solo-piccolo vuoto">Nessuna assistenza.</div>');
   },
   preventivi() {
     const st = filtro || 'da inviare', n = v => S.preventivi.filter(q => q.stato === v).length || '';
