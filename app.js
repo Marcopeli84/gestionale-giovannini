@@ -839,16 +839,72 @@ function nuovaAssistenza(base = {}) {
       })();
     });
 }
-function assistenza(a) {
+const oggettoMail = cliente => `Richiesta assistenza - ${cliente} - Giovannini Arredamenti`;
+const testoMail = (cliente, descrizione, conFoto) => `Buongiorno,\n\nvi inviamo una richiesta di assistenza per il cliente ${cliente}:\n\n${descrizione}\n\n${conFoto ? 'In allegato le foto. ' : ''}Restiamo in attesa di un vostro riscontro.\n\nCordiali saluti,\n${S.utente.nome} - Giovannini Arredamenti`;
+// se nel frattempo è partita da un altro dispositivo lo dico e mostro la scheda aggiornata
+async function giaInviata(a, form) {
+  try {
+    const j = await chiama('dati');
+    if (!j.ok) return;
+    ultimo = Date.now(); ricevi(j);
+    const n = trova('assistenze', a.id);
+    if (n && n.stato !== a.stato && n.stato !== 'da inviare' && form.isConnected) { assistenza(n); avvisa('Questa richiesta è già stata inviata', true); }
+  } catch (e) {}
+}
+// ultimo passaggio prima della mail: tutto in vista e modificabile
+function riepilogo(a, b) {
+  const cliente = b.cliente || a.cliente, descrizione = b.descrizione || a.descrizione;
+  let auto = { oggetto: oggettoMail(cliente), testo: testoMail(cliente, descrizione, !!a.foto) };
+  apri('Controlla prima di inviare', `<form>${campoCliente(cliente)}${area('descrizione', 'Cosa è successo', descrizione, 'required')}
+    ${campoFornitore(b.fornitore, 'fornitore', 'required')}${campo('email', 'Mail del fornitore', b.email, 'type="email" required')}
+    ${campo('oggetto', 'Oggetto', b.oggetto || auto.oggetto, 'required')}${area('testo', 'Testo della mail', b.testo || auto.testo, 'required style="min-height:270px"')}
+    <label>Foto allegate</label><div class="foto" id="allegate"><small>${a.foto ? 'Carico le foto…' : 'Nessuna foto'}</small></div>
+    <div class="fine"><button type="button" id="indietro">Indietro</button><button class="primo">Conferma e invia da info@</button></div></form>`, f => {
+    const form = f.querySelector('form'), el = form.elements;
+    const valori = () => Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v.replace(/\r\n/g, '\n').trim()]));
+    // oggetto e testo seguono cliente e problema, finché non li cambio a mano
+    const segui = () => {
+      const c = el.cliente.value.trim(), nuovo = { oggetto: oggettoMail(c), testo: testoMail(c, el.descrizione.value.trim(), !!a.foto) };
+      for (const k of ['oggetto', 'testo']) if (el[k].value === auto[k]) el[k].value = nuovo[k];
+      auto = nuovo;
+    };
+    for (const n of ['cliente', 'descrizione']) for (const t of ['input', 'change', 'blur']) el[n].addEventListener(t, segui);
+    let proposta = el.email.value;
+    el.fornitore.onchange = () => {
+      const x = S.fornitori.find(y => norm(y.nome) === norm(el.fornitore.value)), mail = (x && x.email) || personaDi(el.fornitore).mail || '';
+      if (mail || el.email.value === proposta) el.email.value = mail;
+      proposta = mail;
+    };
+    if (a.foto) chiama('foto', { id: a.id }).then(j => { if (!j.ok) throw new Error(); f.querySelector('#allegate').innerHTML = j.file.map(x => `<img alt="foto" src="data:image/jpeg;base64,${esc(x.dati)}">`).join(''); })
+      .catch(() => { const x = f.querySelector('#allegate'); if (x) x.innerHTML = '<small>Anteprima non disponibile: le foto partono lo stesso</small>'; });
+    f.querySelector('#indietro').onclick = () => {
+      const d = valori();
+      // oggetto e testo li porto con me solo se li ho scritti io
+      for (const k of ['oggetto', 'testo']) if (d[k] === auto[k]) delete d[k];
+      assistenza(a, d);
+    };
+    if (a.stato === 'da inviare') giaInviata(a, form);
+    form.onsubmit = async ev => {
+      ev.preventDefault();
+      const d = valori(), bt = form.querySelector('.primo');
+      bt.disabled = true;
+      // prima le correzioni alla scheda, poi la mail
+      const corretta = d.cliente !== a.cliente || d.descrizione !== a.descrizione;
+      if (corretta && !await fai('assistenza_salva', { assistenza: { id: a.id, modifica: true, cliente: d.cliente, descrizione: d.descrizione } }, '')) { bt.disabled = false; return; }
+      if (await fai('assistenza_invia', { id: a.id, fornitore: d.fornitore, email: d.email, oggetto: d.oggetto, testo: d.testo, ...(a.stato === 'inviata' ? { rinvia: true } : {}) }, 'Mail inviata a ' + d.email)) chiudi();
+      else { bt.disabled = false; if (a.stato === 'da inviare') giaInviata(a, form); }
+    };
+  });
+}
+function assistenza(a, bozza = {}) {
   const puoInviare = puo('invio') && a.stato === 'da inviare';
   const puoRinviare = puo('invio') && a.stato === 'inviata';
   const f0 = S.fornitori.find(f => norm(f.nome) === norm(a.fornitore));
-  const testo = `Buongiorno,\n\nsegnaliamo un problema sull'ordine per il cliente ${a.cliente}:\n\n${a.descrizione}\n\nIn allegato le foto. Potete farci sapere come procedere e i tempi per il ricambio?\n\nGrazie,\n${S.utente.nome} - Giovannini Arredamenti`;
   apri(a.cliente + ' · assistenza', `<p><span class="tag">${esc(a.stato)}</span> ${esc(a.descrizione)}<br><small>Aperta da ${esc(a.da)} il ${esc(giorno(a.creata))}${a.inviata ? ' · inviata il ' + esc(giorno(a.inviata)) + ' a ' + esc(a.email) : ''}${a.inviata && f0 && norm(f0.email) !== norm(a.email) ? '<br>Ora nei contatti: ' + esc(f0.email || 'nessuna mail') : ''}</small></p>
     <div class="foto">${a.foto ? '<button type="button" id="vedi">Vedi le foto</button>' : '<small>Nessuna foto</small>'}</div>
     ${a.stato === 'da inviare' && !puo('invio') ? `<div class="banda">Con l’utente ${esc(S.utente.nome)} non si possono inviare mail ai fornitori. <button type="button" data-a="esci">Cambia utente</button></div>` : ''}
-    ${puoInviare || puoRinviare ? `<form${puoRinviare ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campoFornitore(a.fornitore, 'fornitore', 'required')}${campo('email', 'Mail del fornitore', (f0 && f0.email) || delContatto(a.fornitore).mail || a.email, 'type="email" required')}<div class="fine"><button class="primo">${puoRinviare ? 'Rinvia' : 'Invia'} la mail da info@</button></div><div class="fine"><button type="button" id="salva-solo">Salva senza inviare</button></div><details><summary>Leggi o cambia il testo della mail</summary>${campo('oggetto', 'Oggetto', `Richiesta assistenza - ${a.cliente} - Giovannini Arredamenti`)}${area('testo', 'Testo', testo, 'style="min-height:190px"')}</details></form>` : ''}
-    ${puoRinviare ? '<div class="fine"><button type="button" id="cambia">Mail sbagliata? Cambia e rinvia</button></div>' : ''}
+    ${puoInviare || puoRinviare ? `<form${puoRinviare && !bozza.fornitore ? ' hidden' : ''}><h2>Mail al fornitore</h2>${campoFornitore(bozza.fornitore ?? a.fornitore, 'fornitore', 'required')}${campo('email', 'Mail del fornitore', bozza.email ?? ((f0 && f0.email) || delContatto(a.fornitore).mail || a.email), 'type="email" required')}<div class="fine"><button class="primo">${puoRinviare ? 'Controlla e rinvia' : 'Controlla e invia'}</button></div><div class="fine"><button type="button" id="salva-solo">Salva senza inviare</button></div></form>` : ''}
+    ${puoRinviare && !bozza.fornitore ? '<div class="fine"><button type="button" id="cambia">Mail sbagliata? Cambia e rinvia</button></div>' : ''}
     ${delContatto(a.fornitore).telefono ? `<div class="fine"><button type="button" data-a="chiama" data-id="${esc(delContatto(a.fornitore).telefono)}">Chiama ${esc(a.fornitore)}</button></div>` : ''}
     ${puo('modifica') ? `<h2>Cosa vuoi fare?</h2><div class="fine"><button type="button" id="ritocca">Modifica / foto</button>${a.stato === 'risolta' ? `<button type="button" data-a="ass-riapri" data-id="${esc(a.id)}">Riapri</button>` : `${a.stato === 'da inviare' || a.stato === 'arrivato' ? '' : `<button type="button" data-a="ass-arrivato" data-id="${esc(a.id)}">Ricambio arrivato</button>`}<button type="button" data-a="ass-risolta" data-id="${esc(a.id)}">Risolta</button>`}<button type="button" class="piatto" data-a="ass-elimina" data-id="${esc(a.id)}">Elimina</button></div>` : ''}`, f => {
     const ritocca = f.querySelector('#ritocca');
@@ -864,16 +920,7 @@ function assistenza(a) {
     const form = f.querySelector('form');
     if (form) {
       // prima di inviare rileggo dal server: può essere già partita da un altro dispositivo
-      const controlla = async () => {
-        try {
-          const j = await chiama('dati');
-          if (!j.ok) return;
-          ultimo = Date.now(); ricevi(j);
-          const n = trova('assistenze', a.id);
-          if (n && n.stato !== 'da inviare' && form.isConnected) { assistenza(n); avvisa('Questa richiesta è già stata inviata', true); }
-        } catch (e) {}
-      };
-      if (puoInviare) controlla();
+      if (puoInviare) giaInviata(a, form);
       const solo = form.querySelector('#salva-solo');
       solo.onclick = async () => {
         const el = form.elements.fornitore, fornitore = el.value.trim(), email = form.elements.email.value.trim();
@@ -892,13 +939,9 @@ function assistenza(a) {
         if (mail || form.elements.email.value === proposta) form.elements.email.value = mail;
         proposta = mail;
       };
-      form.onsubmit = async ev => {
+      form.onsubmit = ev => {
         ev.preventDefault();
-        const d = Object.fromEntries(new FormData(form));
-        if (puoRinviare) d.rinvia = true;
-        if (!confirm(`${puoRinviare ? 'Rinvio' : 'Invio'} la mail a ${d.email}?`)) return;
-        const b = form.querySelector('.primo'); b.disabled = true;
-        if (await fai('assistenza_invia', { id: a.id, ...d }, 'Mail inviata a ' + d.email)) chiudi(); else { b.disabled = false; if (puoInviare) controlla(); }
+        riepilogo(a, { ...bozza, fornitore: form.elements.fornitore.value.trim(), email: form.elements.email.value.trim() });
       };
     }
   });
