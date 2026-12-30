@@ -293,7 +293,7 @@ function rigaFare(x) {
 }
 function rigaEvento(e, sopra) {
   const oggi = isoOggi(), d = dataDi(e.inizio), merce = d <= oggi && eConsegna(e) ? merceDi(e) : [];
-  return `<div class="riga"><div class="corpo" data-a="apri-evento" data-id="${esc(e.id)}"><span class="tag ${eConsegna(e) ? 'ambra' : ''}">${d !== (typeof sopra === 'string' ? sopra : oggi) ? esc(giorno(d)) + ' ' : ''}${esc(ora(e.inizio) || 'tutto il giorno')}</span>${e.cal ? `<i class="punto c-${esc(e.cal)}"></i>` : ''}<b>${esc(e.titolo)}</b><small>${esc([e.chi.join(', '), e.luogo].filter(Boolean).join(' · '))}</small></div>
+  return `<div class="riga"><div class="corpo" data-a="apri-evento" data-id="${esc(e.id)}"><span class="tag ${eConsegna(e) ? 'ambra' : ''}">${d !== (typeof sopra === 'string' ? sopra : oggi) ? esc(giorno(d)) + ' ' : ''}${esc(ora(e.inizio) || 'tutto il giorno')}</span><i class="punto" style="${tinta(e.chi)}"></i><b>${esc(e.titolo)}</b><small>${esc([e.chi.join(', '), e.luogo].filter(Boolean).join(' · '))}</small></div>
   <div class="azioni">${merce.length && puo('modifica') ? `<button class="primo" data-a="consegna-evento" data-id="${esc(e.id)}">Consegnato</button>` : ''}${e.luogo ? `<button data-a="mappa" data-id="${esc(e.luogo)}">Mappa</button>` : ''}</div></div>`;
 }
 const blocco = (titolo, righe, vuoto, extra = '') => `<section class="scheda"><h2>${titolo}</h2>${righe.join('') || `<div class="vuoto">${vuoto}</div>`}${extra}</section>`;
@@ -314,14 +314,81 @@ function fineDi(e) {
 const calVisibili = () => S.agenda.filter(e => !calNascosti.includes(e.cal));
 const delGiorno = (ev, d) => ev.filter(e => dataDi(e.inizio) <= d && fineDi(e) >= d)
   .sort((a, b) => (a.inizio.length > 10) - (b.inizio.length > 10) || Date.parse(a.inizio) - Date.parse(b.inizio));
-const chip = e => `<button class="voce c-${esc(e.cal)}" data-a="apri-evento" data-id="${esc(e.id)}">${e.inizio.length > 10 ? `<b>${esc(ora(e.inizio))}</b> ` : ''}${esc(e.titolo)}</button>`;
+// ---------- colori per persona e per gruppo, uguali per tutti ----------
+const API_COLORI = 'https://marcopeli.app.n8n.cloud/webhook/gestionale-colori';
+const TAVOLOZZA = ['#0f6e56', '#185fa5', '#993556', '#854f0b', '#534ab7', '#993c1d', '#3b6d11', '#0b7a8c', '#b3261e', '#2c2c2c'];
+let colori = memoria.leggi('colori') || {}, nuoviGruppi = [], scritture = 0;
+const chiaveDi = nomi => [...new Set(nomi.map(norm).filter(Boolean))].sort().join('+');
+// le persone del gestionale e quelle scritte a mano negli appuntamenti
+function tuttePersone() {
+  const m = new Map();
+  for (const n of [...S.persone, ...S.agenda.flatMap(e => e.chi)]) if (n && !m.has(norm(n))) m.set(norm(n), n);
+  return [...m.values()];
+}
+const colorePersona = n => colori[norm(n)] || TAVOLOZZA[Math.max(0, tuttePersone().findIndex(x => norm(x) === norm(n))) % TAVOLOZZA.length];
+function tinta(nomi) {
+  const k = chiaveDi(nomi), velo = c => c + '26';
+  if (!k) return '--c:#878787;--cbg:#8787871f';
+  const parti = k.split('+');
+  if (colori[k] || parti.length === 1) { const c = colori[k] || colorePersona(parti[0]); return `--c:${c};--cbg:${velo(c)}`; }
+  // gruppo senza colore: strisce con i colori delle persone
+  const cc = parti.map(colorePersona), fasce = (l, passo) => l.map((c, i) => `${c} ${i * passo}px ${(i + 1) * passo}px`).join(',');
+  return `--c:${cc[0]};--cbg:repeating-linear-gradient(135deg,${fasce(cc.map(velo), 10)});border-image:linear-gradient(${cc.map((c, i) => `${c} ${i * 100 / cc.length}% ${(i + 1) * 100 / cc.length}%`).join(',')}) 1`;
+}
+async function chiamaColori(extra) {
+  const r = await fetch(API_COLORI, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, ...extra }) });
+  if (!r.ok) throw new Error('server ' + r.status);
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.errore);
+  return j.colori;
+}
+async function leggiColori() {
+  if (!token) return;
+  const prima = scritture;
+  try {
+    const c = await chiamaColori();
+    if (prima !== scritture || JSON.stringify(c) === JSON.stringify(colori)) return;
+    colori = c; memoria.scrivi('colori', colori); if (S && !aperto()) disegna();
+  } catch (e) {}   // restano i colori già salvati
+}
+let codaColori = Promise.resolve();
+function scegliColore(k, c) {
+  const prima = colori[k];
+  colori = { ...colori, [k]: c }; scritture++; memoria.scrivi('colori', colori); disegna();
+  // uno alla volta, nell’ordine dei tocchi
+  codaColori = codaColori.then(() => chiamaColori({ azione: 'salva', chiave: k, colore: c })).then(j => {
+    if (j[k] !== c) throw new Error('non salvato');
+  }).catch(() => {
+    if (colori[k] !== c) return;
+    colori = { ...colori, [k]: prima }; memoria.scrivi('colori', colori); disegna(); avvisa('Colore non salvato: riprova.', true);
+  });
+}
+function rigaColore(nomi) {
+  const k = chiaveDi(nomi), scelto = colori[k] || (nomi.length === 1 ? colorePersona(nomi[0]) : '');
+  return `<div class="colore"><button class="voce" style="${tinta(nomi)}" tabindex="-1"><b>${esc(nomi.join(' + '))}</b></button><div class="tinte">${TAVOLOZZA.map((c, i) => `<button style="background:${c}" data-a="colore" data-tipo="${esc(k)}" data-id="${c}" aria-label="Colore ${i + 1} per ${esc(nomi.join(' e '))}" aria-pressed="${c === scelto}" ${puo('modifica') ? '' : 'disabled'}></button>`).join('')}</div></div>`;
+}
+function gruppiColore() {
+  const nome = new Map(tuttePersone().map(n => [norm(n), n]));
+  const chiavi = [...S.agenda.map(e => chiaveDi(e.chi)), ...Object.keys(colori).filter(k => colori[k]), ...nuoviGruppi].filter(k => k.includes('+'));
+  return [...new Set(chiavi)].sort().map(k => k.split('+').map(n => nome.get(n) || n));
+}
+function nuovoGruppo() {
+  modulo('Aggiungi combinazione', `<p>Tocca le persone che vanno insieme.</p>${tuttePersone().map(n => `<label class="scegli"><input type="checkbox" name="g" value="${esc(n)}"> ${esc(n)}</label>`).join('')}`,
+    'Aggiungi', () => {
+      const k = chiaveDi([...document.querySelectorAll('#foglio input[name=g]:checked')].map(x => x.value));
+      if (!k.includes('+')) { avvisa('Scegli almeno due persone.', true); return false; }
+      nuoviGruppi.push(k); setTimeout(disegna); return true;
+    });
+}
+
+const chip = e => `<button style="${tinta(e.chi)}" class="voce\" data-a="apri-evento" data-id="${esc(e.id)}">${e.inizio.length > 10 ? `<b>${esc(ora(e.inizio))}</b> ` : ''}${esc(e.titolo)}</button>`;
 
 function calMese(ev) {
   const oggi = isoOggi(), dopo = meseAccanto(calData, 1), giorni = [];
   for (let g = lunediDi(calData.slice(0, 7) + '-01'); g < dopo || giorni.length % 7; g = piu(g, 1)) giorni.push(g);
   const cella = d => {
     const l = delGiorno(ev, d);
-    return `<button class="cella ${d.slice(0, 7) !== calData.slice(0, 7) ? 'fuori' : ''} ${d === oggi ? 'oggi' : ''} ${d === calData ? 'su' : ''}" data-a="cal-giorno" data-id="${d}" aria-label="${esc(giorno(d))}, ${l.length} appuntamenti"><span>${Number(d.slice(8))}</span>${l.slice(0, 3).map(e => `<i class="voce c-${esc(e.cal)}">${esc(e.titolo)}</i>`).join('')}${l.length > 3 ? `<em>+${l.length - 3}</em>` : ''}</button>`;
+    return `<button class="cella ${d.slice(0, 7) !== calData.slice(0, 7) ? 'fuori' : ''} ${d === oggi ? 'oggi' : ''} ${d === calData ? 'su' : ''}" data-a="cal-giorno" data-id="${d}" aria-label="${esc(giorno(d))}, ${l.length} appuntamenti"><span>${Number(d.slice(8))}</span>${l.slice(0, 3).map(e => `<i class="voce" style="${tinta(e.chi)}">${esc(e.titolo)}</i>`).join('')}${l.length > 3 ? `<em>+${l.length - 3}</em>` : ''}</button>`;
   };
   return `<div class="mese">${['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'].map(x => `<div class="nome">${x}</div>`).join('')}${giorni.map(cella).join('')}</div>`
     + blocco(esc(giorno(calData)), delGiorno(ev, calData).map(e => rigaEvento(e, calData)), 'Nessun appuntamento.');
@@ -355,7 +422,7 @@ function calOre(ev) {
   const righe = [];
   for (let h = da; h < a; h++) { const t = String(h).padStart(2, '0') + ':00'; righe.push(`<div class="ora" style="height:${H}px" ${nuovo ? `data-a="cal-ora" data-id="${t}"` : ''}><span>${t}</span></div>`); }
   return (interi.length ? `<div class="interi">${interi.map(chip).join('')}</div>` : '')
-    + `<div class="giornata">${righe.join('')}<div class="eventi">${orari.map(x => `<button class="voce c-${esc(x.e.cal)}" data-a="apri-evento" data-id="${esc(x.e.id)}" style="top:${(x.a - da * 60) / 60 * H}px;height:${(x.b - x.a) / 60 * H - 2}px;left:${x.col / x.n * 100}%;width:${100 / x.n - 1}%"><span><b>${esc(ora(x.e.inizio))}</b> ${esc(x.e.titolo)}</span></button>`).join('')}</div></div>`;
+    + `<div class="giornata">${righe.join('')}<div class="eventi">${orari.map(x => `<button class="voce" data-a="apri-evento" data-id="${esc(x.e.id)}" style="${tinta(x.e.chi)};top:${(x.a - da * 60) / 60 * H}px;height:${(x.b - x.a) / 60 * H - 2}px;left:${x.col / x.n * 100}%;width:${100 / x.n - 1}%"><span><b>${esc(ora(x.e.inizio))}</b> ${esc(x.e.titolo)}</span></button>`).join('')}</div></div>`;
 }
 function calElenco(ev) {
   const oggi = isoOggi(), perGiorno = {};
@@ -414,7 +481,7 @@ const VISTE = {
     const mio = (S.calendari || {}).personale;
     return testa('Agenda', 'nuovo-appuntamento', '+ Appuntamento')
       + `<div class="modi">${[['giorno', 'Giorno'], ['settimana', 'Settimana'], ['mese', 'Mese'], ['elenco', 'Elenco']].map(([v, t]) => `<button data-a="cal-modo" data-id="${v}" class="${calModo === v ? 'su' : ''}">${t}</button>`).join('')}</div>`
-      + (presenti.length > 1 ? `<div class="filtri">${presenti.map(c => `<button data-a="cal-filtro" data-id="${c}" class="${calNascosti.includes(c) ? 'spento' : ''}" aria-pressed="${!calNascosti.includes(c)}"><i class="punto c-${c}"></i>${CALENDARI[c]}</button>`).join('')}</div>` : '')
+      + (presenti.length > 1 ? `<div class="filtri">${presenti.map(c => `<button data-a="cal-filtro" data-id="${c}" class="${calNascosti.includes(c) ? 'spento' : ''}" aria-pressed="${!calNascosti.includes(c)}">${CALENDARI[c]}</button>`).join('')}</div>` : '')
       + (mio && !mio.collegato ? '<div class="banda" data-a="cal-aiuto">Il tuo Google Calendar non è ancora collegato: tocca qui.</div>' : '')
       + (calModo === 'elenco' ? calElenco(ev) : `<div class="scorri"><button data-a="cal-passo" data-id="-1" aria-label="Indietro">‹</button><button data-a="cal-oggi">Oggi</button><button data-a="cal-passo" data-id="1" aria-label="Avanti">›</button><h2>${esc(calTitolo())}</h2></div><div id="calendario">${calModo === 'mese' ? calMese(ev) : calModo === 'settimana' ? calSettimana(ev) : calOre(ev)}</div>`);
   },
@@ -458,9 +525,16 @@ const VISTE = {
       + `<p><small>Foglio del negozio + ${uso}</small> <button class="piatto" data-a="google-gestisci">Gestisci</button></p>`
       + `<div id="lista">${LISTE.contatti()}</div>`;
   },
+  colori() {
+    const gruppi = gruppiColore();
+    return '<div class="testa"><h1>Colori calendario</h1><button data-a="vai" data-id="agenda">Agenda</button></div>'
+      + '<p><small>Valgono per tutti. Un gruppo senza colore si vede a strisce; senza «chi ci va» resta grigio.</small></p>'
+      + '<div class="colonne">' + blocco('Persone', tuttePersone().map(n => rigaColore([n])), 'Nessuna persona.')
+      + blocco('Insieme', gruppi.map(rigaColore), 'Nessuna combinazione.', puo('modifica') ? '<button class="piatto" data-a="colore-gruppo">+ Aggiungi combinazione</button>' : '') + '</div>';
+  },
   altro() {
     const voce = (t, a) => `<div class="riga"><div class="corpo" data-a="${a[0]}" data-id="${a[1] || ''}"><b>${t}</b></div></div>`;
-    return `<div class="testa"><h1>Altro</h1></div>` + blocco('Sezioni', [voce('Assistenze', ['vai', 'assistenze']), voce('Preventivi', ['vai', 'preventivi']), voce('Contatti', ['vai', 'contatti']), voce('Intermittenti', ['vai', 'intermittenti']), voce('Aggiorna i dati', ['aggiorna']), voce('Calendari', ['cal-aiuto']), voce('Esci o cambia utente', ['esci'])], '', `<p><small>Sei entrato come <b>${esc(S.utente.nome)}</b> (${esc(S.utente.email)})</small></p>`)
+    return `<div class="testa"><h1>Altro</h1></div>` + blocco('Sezioni', [voce('Assistenze', ['vai', 'assistenze']), voce('Preventivi', ['vai', 'preventivi']), voce('Contatti', ['vai', 'contatti']), voce('Intermittenti', ['vai', 'intermittenti']), voce('Aggiorna i dati', ['aggiorna']), voce('Calendari', ['cal-aiuto']), voce('Colori calendario', ['vai', 'colori']), voce('Esci o cambia utente', ['esci'])], '', `<p><small>Sei entrato come <b>${esc(S.utente.nome)}</b> (${esc(S.utente.email)})</small></p>`)
       + (S.utente.admin ? blocco('Utenti', S.utenti.map(u => `<div class="riga"><div class="corpo" data-a="apri-utente" data-id="${esc(u.email)}"><b>${esc(u.nome)}</b> <span class="tag ${u.attivo ? 'ok' : ''}">${u.attivo ? u.ruolo : 'disattivato'}</span><small>${esc(u.email)}</small></div></div>`), '', '<button class="piatto" data-a="apri-utente" data-id="">+ Utente</button>') : '');
   },
 };
@@ -1359,7 +1433,7 @@ function collegaParla() {
 // ---------- tocchi ----------
 const trova = (lista, id) => S[lista].find(x => x.id === id);
 const AZIONI = {
-  vai: id => { vista = id; cerca = ''; filtro = ''; scrollTo(0, 0); disegna(); if (id === 'contatti') caricaRubrica(600000); },
+  vai: id => { vista = id; cerca = ''; filtro = ''; scrollTo(0, 0); disegna(); if (id === 'contatti') caricaRubrica(600000); if (['agenda', 'colori'].includes(id)) leggiColori(); },
   tutto: () => { tutto = !tutto; disegna(); },
   filtro: id => { filtro = id; disegna(); },
   fase: id => { vista = 'pratiche'; filtro = id; disegna(); },
@@ -1422,6 +1496,8 @@ const AZIONI = {
   'cal-apri': id => { calData = id; calModo = 'giorno'; disegna(); },
   'cal-ora': id => appuntamento(null, { data: calData, dalle: id }),
   'cal-aiuto': () => aiutoCalendario(),
+  colore: (c, el) => scegliColore(el.dataset.tipo, c),
+  'colore-gruppo': () => nuovoGruppo(),
   'apri-merce': id => { if (puo('modifica')) merce(S.magazzino.find(r => String(r.riga) === id)); },
   'apri-utente': id => utente(S.utenti.find(u => u.email === id)),
   'apri-evento': id => evento(S.agenda.find(x => x.id === id)),
@@ -1467,5 +1543,5 @@ if ('serviceWorker' in navigator) {
 disegna();
 (async () => {
   const appenaEntrato = await ritornoGoogle();
-  if (token) { aggiorna(); spedisciCoda(); caricaRubrica(appenaEntrato ? 0 : 6 * 3600000); }
+  if (token) { aggiorna(); leggiColori(); spedisciCoda(); caricaRubrica(appenaEntrato ? 0 : 6 * 3600000); }
 })();

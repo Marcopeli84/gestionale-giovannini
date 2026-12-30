@@ -175,3 +175,11 @@ input[readonly]{background:var(--bg);color:var(--tenue)}
 .indirizzo input{flex:1;min-width:170px}
 
 details summary{cursor:pointer;padding:.6rem 0;font-weight:600}
+
+.colore{padding:8px 0;border-top:1px solid var(--linea)}
+.colore .voce{pointer-events:none;min-height:0;margin-bottom:8px}
+.tinte{display:flex;flex-wrap:wrap;gap:8px}
+.tinte button{width:34px;height:34px;min-height:34px;padding:0;border-radius:50%;border:0}
+.tinte button[aria-pressed="true"]{outline:3px solid var(--ink);outline-offset:2px}
+.scegli{display:flex;gap:10px;align-items:center;padding:10px 0}
+.scegli input{width:22px;height:22px}
